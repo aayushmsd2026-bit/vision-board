@@ -1,6 +1,8 @@
-import { firebaseConfig } from './config.js';
-import { sampleStore, firebaseGate, TITLE } from './store.js';
-import { ART, INKS, AREA_ART, artSrc } from './art.js';
+import { firebaseConfig } from './config.js?v=20261228204303';
+import { sampleStore, firebaseGate, TITLE } from './store.js?v=20261228204303';
+import { ART, INKS, AREA_ART, artSrc, LIVE_MS } from './art.js?v=20261228204303';
+import { IDEAS, QUESTIONS, NOTES, starters } from './ideas.js?v=20261228204303';
+import { makeScene, makeStreet, burst, flyPlane, calmMode } from './scene.js?v=20261228204303';
 
 const AREAS = ['Travel', 'Home', 'Us', 'Work', 'Money', 'Health', 'Learning'];
 const SIZES = { S: 'Small', M: 'Medium', L: 'Large' }, WIDTH = { S: 188, M: 246, L: 350 };
@@ -8,7 +10,10 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const BOARD = 'Board', YEARS = 'By date', ALBUM = 'Delivered';
 const app = document.getElementById('app'), dialog = document.getElementById('dialog'), toast = document.getElementById('toast');
 let store, gate, S, me, view = BOARD, find = { whose: 'all', area: '', q: '', sort: 'soon' }, toolsOpen = false, onChange = null, seen = 0, fresh = null, dragging = false, waiting = false, arrived = false;
-const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+const calm = calmMode;
+let shell = null, scene, live = { planes: {}, presence: {} }, today0 = '', daily = {}, stopDay = null, ideaAt = Math.floor(Math.random() * IDEAS.length), lastSig = '';
+const local = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
+if (local('still') === '1') document.documentElement.classList.add('still');
 const wait = ms => new Promise(r => setTimeout(r, calm() ? 0 : ms));
 
 // Small DOM helper. Text always goes in as text, never as HTML.
@@ -22,7 +27,7 @@ function h(tag, props = {}, ...kids) {
     else if (k === 'value') e.value = v;
     else e.setAttribute(k, v === true ? '' : v);
   }
-  e.append(...kids.flat().filter(k => k != null && k !== false));
+  e.append(...kids.flat(9).filter(k => k != null && k !== false));
   return e;
 }
 function svg(html, attrs) { const t = document.createElement('template'); t.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" ${attrs}>${html}</svg>`; return t.content.firstChild; }
@@ -85,7 +90,7 @@ function showGate(message, signedIn, onOpen) {
       svg('<path fill="#b3220f" d="M50 3c13-3 17 6 28 9s17 12 15 24 6 17 2 28-14 13-21 22-18 10-28 7-19 1-27-7-7-15-13-24-4-18 0-28 1-17 11-23S38 6 50 3z"/><circle cx="50" cy="49" r="33" fill="#c92f19"/><circle cx="50" cy="49" r="33" fill="none" stroke="#8d1506" stroke-width="2.500"/><path fill="#8d1506" d="M50 72C32 59 25 50 25 41c0-8 6-13 12-13 6 0 10 3 13 8 3-5 7-8 13-8s12 5 12 13c0 9-7 18-25 31z"/><path fill="#dc4a33" d="M50 69C34 57 28 49 28 41c0-6 4-10 9-10 6 0 10 4 13 10 3-6 7-10 13-10 5 0 9 4 9 10 0 8-6 16-22 28z"/><path fill="none" stroke="#f3897a" stroke-width="3" stroke-linecap="round" d="M16 34q5-13 16-17"/>', 'class="seal" viewBox="0 0 100 98"')),
     h('.ask', {}, h('p', {}, onOpen ? 'This is a sample. Nothing you do here is saved.' : 'Private letter. Only two people can open it.'),
       inApp ? h('p.err', {}, 'Google sign-in does not work inside this app. Open the menu and choose “Open in browser”.') : btn, err));
-  app.replaceChildren(envelope);
+  shell = null; app.replaceChildren(envelope);
 }
 async function breakSeal() {
   if (!envelope) return; const e = envelope; envelope = null;
@@ -93,6 +98,10 @@ async function breakSeal() {
 }
 
 /* ---------- facts about a dream ---------- */
+// A starter stamp becomes a normal one as soon as somebody changes it, so "Remove starters" can never take real work.
+const own = id => S.cards.find(c => c.id === id)?.starter ? { starter: null } : {};
+const change = (id, p) => store.patch(id, { ...p, ...own(id) });
+const adopt = id => { if (own(id).starter === null) quiet(store.patch(id, { starter: null })); };
 const other = () => me === 'red' ? 'blue' : 'red';
 const nameOf = ink => S.people[ink]?.name || 'My love';
 const isBoth = c => !!(c.pins?.red && c.pins?.blue);
@@ -129,7 +138,8 @@ function drawMark(c) {
     'aria-label': `${mine ? 'Take my half of the heart off' : 'Add my half of the heart, I want this too'}: ${c.title}. Now: ${whoseLabel(whoseIs(c))}.`,
     onclick: () => {
       if (mine && !c.pins[other()]) return say('This dream is only yours. Open it to change or remove it.');
-      fresh = mine ? null : c.id; quiet(store.patch(c.id, { ['pins.' + me]: !mine }));
+      fresh = mine ? null : c.id; quiet(change(c.id, { ['pins.' + me]: !mine }));
+      if (!mine) { const b = document.getElementById('c-' + c.id)?.querySelector('.mark')?.getBoundingClientRect(); if (b) setTimeout(() => burst(b.left + b.width / 2, b.top + b.height / 2), 260); }
       say(mine ? `Now it is ${poss(nameOf(other()))} dream.` : 'Now it is a dream for both of you.');
     }
   }, heart(c.pins));
@@ -137,15 +147,15 @@ function drawMark(c) {
 const inkVars = i => { const k = INKS[i] || INKS.red; return { '--B': k.B, '--T': k.T }; };
 
 // The printed face of a stamp. Used on the board, on the postcard and in the maker.
-function face(c, src) {
+function face(c, src, moving) {
   const art = ART[c.art] || ART.birds, photo = c.photo || src, d = ym(c.when);
   const img = h('img', { alt: '', width: photo ? 600 : art.w * 2, height: photo ? Math.round(600 / (c.ratio || 1)) : art.h * 2 });
   if (src) img.src = src;
   else if (c.photo) store.photo(c.photo).then(p => { if (p) img.src = p.data; }).catch(() => {});
-  else img.src = artSrc(c.art, c.ink);
+  else { img.src = artSrc(c.art, c.ink, moving && !calm()); img.dataset.art = c.art; img.dataset.ink = c.ink; }
   const steps = stepsOf(c), n = monthsLeft(c.when);
   const extra = c.done ? '' : n <= 3 ? eta(c.when) : steps.length ? `${steps.filter(([, s]) => s.d).length} of ${steps.length} steps` : '';
-  return [h('span.print', inkVars(c.ink), h('span.denom', {}, h('i', { lang: 'ne' }, 'हाम्रो हुलाक'), d ? h('b', {}, h('small', {}, MONTHS[d.m].slice(0, 3)), ' ' + d.y) : h('b.some', {}, 'someday')), img),
+  return [h('span.print', inkVars(c.ink), h('span.denom', {}, h('i', { lang: 'ne' }, 'हाम्रो हुलाक'), d ? h('b', {}, h('small', {}, MONTHS[d.m].slice(0, 3)), ' ' + d.y) : h('b.some', {}, 'someday')), h('span.pic' + (photo ? '' : '.grain'), {}, img)),
     h('span.cap', {}, h('strong', {}, c.title), h('em', {}, `${whoseLabel(whoseIs(c))}, ${c.area}`, extra && h('span' + (n < 0 ? '.late' : ''), {}, extra[0].toUpperCase() + extra.slice(1))))];
 }
 const albumFace = c => c.donePhoto ? { ...c, photo: c.donePhoto, ratio: c.doneRatio } : c;
@@ -155,6 +165,7 @@ function drawCard(c, free, i) {
   const slot = h(`.slot.${c.size}`, { '--w': WIDTH[c.done ? 'S' : c.size] + 'px', '--i': i }, h('.stamp' + (fresh === c.id ? '.fresh-hit' : ''), { '--tilt': `${c.tilt || 0}deg` }, open, isNew(c) && h('span.new', {}, 'New'), c.done ? h('.cancel', inkVars(c.ink), dated(day(c.done), 214)) : drawMark(c)));
   slot.id = 'c-' + c.id;
   if (free) movable(slot, open, c);
+  slot.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') perform(slot.querySelector('img[data-art]')); });
   return slot;
 }
 const unit = () => Math.min(1.25, wall().clientWidth / 1200);
@@ -169,7 +180,7 @@ function place(slot, c) {
 }
 function fitWall() {
   const w = wall(); if (!w?.classList.contains('free')) return;
-  w.style.height = Math.max(innerHeight - 220, ...[...w.children].map(s => s.offsetTop + s.offsetHeight + 60)) + 'px';
+  w.style.height = Math.max(360, ...[...w.children].filter(s => s.classList.contains('slot')).map(s => s.offsetTop + s.offsetHeight + 46)) + 'px';
 }
 const topZ = () => Math.max(0, ...S.cards.map(c => c.z || 1)) + 1;
 
@@ -220,17 +231,40 @@ function shown() {
   if (view === YEARS) return l.sort(bySoon);
   return freeMode() || find.sort === 'board' ? l.sort((a, b) => (a.y - b.y) || (a.x - b.x)) : l.sort(find.sort === 'new' ? (a, b) => (b.made || 0) - (a.made || 0) : bySoon);
 }
+// A dashed stamp with an idea, so there is always a next thing to dream about.
+const nextIdea = () => { const have = new Set(S.cards.map(c => c.title)); for (let i = 0; i < IDEAS.length; i++) { const x = IDEAS[ideaAt++ % IDEAS.length]; if (!have.has(x.title)) return x; } return IDEAS[ideaAt++ % IDEAS.length]; };
+function ghost(preset = {}, label = 'An idea for you two') {
+  const idea = nextIdea(), b = h('button.idea', { type: 'button', onclick: () => editCard(null, { ...idea, ...preset }) }, h('span', {}, label), h('strong', {}, idea.title), h('em', {}, icon('plus'), 'Make it'));
+  return h('.slot.M.ghost', { '--w': '216px' }, b);
+}
+// How many idea stamps finish the last row of a year.
+function roomFor(l) { if (innerWidth <= 760) return l.length % 2 ? 1 : 2; const W = (innerWidth - 28 - Math.max(44, innerWidth * .068)) * .75 - 24; let x = 0; for (const c of l) { const w = WIDTH[c.size] + 34; if (x + w - 34 > W) x = 0; x += w; } return Math.floor((W - x + 34) / 250); }
+const LABELS = [['wide', 'हवाई डाक', 'BY AIR MAIL'], ['round', 'Handle', 'with love'], ['tag', 'Fragile', 'big dreams inside'], ['wide red', 'Do not bend', 'our plans'], ['round blue', '100%', 'homemade']];
+function sticker(i) { const [k, a, b] = LABELS[i % LABELS.length], s = h('.sticker.' + k.replace(' ', '.'), { 'aria-hidden': 'true' }, h('b', {}, a), h('span', {}, b)); s.addEventListener('click', () => { if (!calm()) s.animate([{ rotate: '0deg' }, { rotate: '9deg' }, { rotate: '-7deg' }, { rotate: '4deg' }, { rotate: '0deg' }], { duration: 600 }); }); return s; }
+// Look for a free place on the board; give up instead of making the board longer.
+function gapFor(w, hgt, taken, W, H) { for (let t = 20; t + hgt <= H; t += 16) for (let l = 0; l <= W - w; l += 16) if (!taken.some(r => l < r.l + r.w + 22 && l + w + 22 > r.l && t < r.t + r.h + 26 && t + hgt + 26 > r.t)) return { l, t }; return null; }
+function fillGaps() {
+  const w = wall(), W = w.clientWidth, u = unit(), box = s => ({ l: s.offsetLeft, t: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight });
+  const taken = [...w.querySelectorAll('.slot')].map(box); let H = Math.max(440, ...taken.map(r => r.t + r.h + 40));
+  const put = (el, x, y) => { const at = gapFor(x, y, taken, W, H); if (!at) return false; w.append(el); el.style.left = at.l + 'px'; el.style.top = at.t + 'px'; if (el.classList.contains('ghost')) { el.style.width = x + 'px'; el.style.height = y + 'px'; } taken.push({ ...at, w: x, h: y }); return true; };
+  for (let i = 0; i < 4; i++) if (!put(ghost(), 200 * u, 236 * u)) break;
+  const size = { wide: [196, 66], round: [122, 122], tag: [190, 74] };
+  for (let i = 0; i < 5; i++) { const [a, b] = size[LABELS[i % 5][0].split(' ')[0]]; put(sticker(i), a, b); }
+  w.style.height = Math.max(H, ...taken.map(r => r.t + r.h + 20)) + 'px';
+}
 function wallFor(list, free, add) {
   const cards = l => l.map((c, i) => drawCard(c, free, i));
   if (!list.length && filtering()) return h('.wall', {}, h('.empty', {}, h('h2', {}, 'Nothing here'), h('p', {}, 'No stamp matches this filter.'), h('button.btn', { type: 'button', onclick: clearFind }, 'Show everything')));
-  if (view === ALBUM) return h('.wall.album', {}, h('.rack', {}, list.length ? cards(list) : h('.empty.album-empty', {}, h('h2', {}, 'Nothing delivered yet'), h('p', {}, 'When a dream comes true, open it and press “We did it”. Add a photo from the day and it moves into this album.'))));
+  if (view === ALBUM) return h('.wall.album', {}, h('.rack', {}, list.length ? [cards(list), pockets(list.length)] : h('.empty.album-empty', {}, h('h2', {}, 'Nothing delivered yet'), h('p', {}, 'When a dream comes true, open it and press “We did it”. Add a photo from the day and it moves into this album.'))));
   if (!list.length) return h('.wall', {}, h('.empty', {}, h('h2', {}, 'What do you two want?'), h('p', {}, 'A place, a home, a habit, a number. Turn it into your first stamp. You can change it any time.'), h('button.btn', { type: 'button', onclick: add }, 'Make the first stamp')));
   if (view === YEARS) {
     const years = [...new Set(list.map(c => c.when.slice(0, 4)))];
-    return h('.wall', {}, years.map(y => { const l = list.filter(c => c.when.slice(0, 4) === y); return h('section.year', {}, h('h2', {}, y === 'Some' ? 'Someday' : y), h('.wall.flow', {}, cards(l))); }));
+    return h('.wall', {}, years.map(y => { const l = list.filter(c => c.when.slice(0, 4) === y); return h('section.year', {}, h('h2', {}, y === 'Some' ? 'Someday' : y), h('.wall.flow', {}, cards(l), Array.from({ length: roomFor(l) }, () => ghost(y === 'Some' ? {} : { when: `${y}-12` }, y === 'Some' ? 'Someday, maybe' : `One more for ${y}`)))); }));
   }
-  return h('.wall.' + (free ? 'free' : 'flow') + '.main', {}, cards(list));
+  return h('.wall.' + (free ? 'free' : 'flow') + '.main', {}, cards(list), !free && !filtering() && [ghost(), list.length % 2 ? null : ghost()]);
 }
+// Empty album pockets wait for the next dreams.
+function pockets(n) { return S.cards.filter(c => !c.done).sort(bySoon).slice(0, Math.max(0, (innerWidth > 1200 ? 10 : 6) - n)).map(c => h('.slot.pocket', { '--w': '188px' }, h('button', { type: 'button', onclick: () => viewCard(c.id) }, h('span', {}, 'Waiting for'), h('strong', {}, c.title), h('em', {}, eta(c.when) || 'someday')))); }
 function clearFind() { find = { ...find, whose: 'all', area: '', q: '' }; draw(); }
 
 function draw() {
@@ -246,16 +280,22 @@ function draw() {
   const choose = (id, label, opts, val, fn) => { const s = h('select', { id: 't-' + id, 'aria-label': label, onchange: e => { fn(e.target.value); draw(); } }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; return s; };
   const q = h('input', { type: 'text', inputmode: 'search', enterkeyhint: 'search', id: 't-q', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', value: find.q, oninput: e => { find.q = e.target.value; clearTimeout(q.t); q.t = setTimeout(draw, 220); } });
   const active = (find.area ? 1 : 0) + (find.q ? 1 : 0);
-  app.replaceChildren(
-    h('header', {},
+  if (!shell) {
+    shell = { top: h('header', {}), day: h('.today', {}), tools: h('div', {}), wall: h('div', {}), foot: h('div', {}) };
+    scene = makeScene({ onRandom: surprise, onLove: loveNote, onNext: () => scene.next && viewCard(scene.next) });
+    app.replaceChildren(shell.top, scene.root, shell.day, shell.tools, shell.wall, shell.foot); scene.clock(); drawToday();
+  }
+  scene.next = next?.id; scene.update({ next: !!next, title: next?.title, when: next && eta(next.when) });
+  shell.top.replaceChildren(
       h('.top', {},
         h('div', {}, h('h1', {}, S.title),
-          h('button.from', { type: 'button', id: 't-set', onclick: settings, 'aria-label': 'Names and settings' }, 'From ', h('span.ink-red', {}, nameOf('red')), ' and ', h('span.ink-blue', {}, nameOf('blue')))),
+          h('button.from', { type: 'button', id: 't-set', onclick: settings, 'aria-label': 'Names and settings' }, 'From ', h('span.ink-red', {}, nameOf('red')), ' and ', h('span.ink-blue', {}, nameOf('blue'))), h('p.here', { hidden: true }, h('i', {}), h('span', {}))),
         h('.frank', {},
           h('.reg', {}, h('b', { 'aria-hidden': 'true' }, 'R'), h('span', {}, h('strong', {}, `${live.length} ${live.length === 1 ? 'dream' : 'dreams'} posted`),
-            next ? h('button.next', { type: 'button', id: 't-next', onclick: () => viewCard(next.id) }, `Next: ${next.title}, ${eta(next.when)}`) : `${S.cards.length - live.length} delivered`,
+            `${S.cards.length - live.length} delivered`,
             late ? h('span.lateline', {}, `${late} running late`) : null)),
-          h('.date', { 'aria-hidden': 'true' }, dated(new Date())))),
+          h('.date', { 'aria-hidden': 'true' }, dated(new Date())))));
+  shell.tools.replaceChildren(...[
       h('.bar', {},
         h('nav.views', { 'aria-label': 'Pages' }, seg('board', view === BOARD, BOARD, go(BOARD), 'board'), seg('years', view === YEARS, YEARS, go(YEARS), 'date'), seg('album', view === ALBUM, ALBUM, go(ALBUM), 'album'),
           h('button.btn.add', { type: 'button', id: 't-add', onclick: add }, icon('plus'), h('span', {}, 'Post', h('i', {}, ' a dream'))))),
@@ -266,17 +306,85 @@ function draw() {
           view === BOARD && !free && choose('sort', 'Order', [['soon', 'Soonest first'], ['new', 'Newest first'], ['board', 'As on the board']], find.sort, v => find.sort = v),
           filtering() && h('button.link', { type: 'button', id: 't-clear', onclick: clearFind }, 'Clear'),
           free && list.length > 1 && h('button.link.tidy', { type: 'button', id: 't-tidy', onclick: tidy }, 'Tidy up'))),
-      store.sample && h('p.notice', {}, 'You are looking at a sample. Nothing is saved until you finish the setup steps.')),
-    wallFor(list, free, add));
-  if (free && list.length) { list.forEach(c => place(document.getElementById('c-' + c.id), c)); fitWall(); }
+      startersBar(live),
+      store.sample && h('p.notice', {}, 'You are looking at a sample. Nothing is saved until you finish the setup steps.')].filter(Boolean));
+  shell.wall.replaceChildren(wallFor(list, free, add));
+  const done = S.cards.filter(c => c.done).sort((a, b) => a.done.localeCompare(b.done)), sig = done.map(c => c.id).join();
+  if (shell.sig !== sig) { shell.sig = sig; shell.foot.replaceChildren(makeStreet(done, c => viewCard(c.id))); }
+  if (free && list.length) { list.forEach(c => place(document.getElementById('c-' + c.id), c)); fitWall(); fillGaps(); }
   if (!arrived && list.length) { const w = wall(); w.classList.add('arrive'); setTimeout(() => w.classList.remove('arrive'), 700 + list.length * 60); }
   arrived = true;
   if (!dialog.open) {
     if (keep) document.getElementById(keep)?.querySelector(onMark ? '.mark' : '.open')?.focus({ preventScroll: true });
     if (focusId) { const e = document.getElementById(focusId); e?.focus({ preventScroll: true }); if (caret != null) e?.setSelectionRange(caret, caret); }
   }
-  fresh = null; onChange?.();
+  fresh = null; onChange?.(); drawHere();
 }
+/* ---------- little pleasures ---------- */
+function startersBar(live) {
+  const n = live.filter(c => c.starter).length; if (!n) return null;
+  return h('p.starters', {}, h('span', {}, `${n} ${n === 1 ? 'stamp is a starter' : 'stamps are starters'}. Change one and it becomes yours.`), h('button.link', { type: 'button', id: 't-start', onclick: () => {
+    const ids = S.cards.filter(c => c.starter).map(c => c.id), set = v => Object.fromEntries(ids.map(i => [i, { gone: v }]));
+    quiet(store.patchMany(set(Date.now()))); say('Starters removed.', 'Undo', () => quiet(store.patchMany(set(null))));
+  } }, 'Remove all starters'));
+}
+function surprise() {
+  const l = S.cards.filter(c => !c.done); if (!l.length) return editCard(null, nextIdea());
+  const c = l[Math.floor(Math.random() * l.length)], b = document.querySelector('.balloon');
+  if (!calm()) b.animate([{ translate: '0 0' }, { translate: '0 -34px', rotate: '5deg' }, { translate: '0 0' }], { duration: 800, easing: 'cubic-bezier(.3,0,.2,1)' });
+  setTimeout(() => viewCard(c.id), calm() ? 0 : 560);
+}
+const here = () => Date.now() - (live.presence[other()] || 0) < 130000;
+function drawHere() { const p = document.querySelector('.here'); if (!p) return; p.hidden = !here(); p.lastChild.textContent = `${nameOf(other())} is here now`; }
+const ago = at => { const m = Math.max(0, Math.round((Date.now() - at) / 6e4)); return m < 2 ? 'just now' : m < 60 ? `${m} minutes ago` : m < 120 ? 'an hour ago' : m < 1440 ? `${Math.floor(m / 60)} hours ago` : m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`; };
+function onLive(l) {
+  live = l; if (!S) return; drawHere(); const p = l.planes[other()], k = 'plane-' + store.uid;
+  if (p && p.at > (+local(k) || 0) && shell) { if (!store.sample) local(k, p.at); else if (p.at < Date.now() - 6e4 || p.at === onLive.last) return drawToday(); onLive.last = p.at; flyPlane(p.text, other()); say(`${nameOf(other())}: ${p.text}`); }
+  drawToday();
+}
+function loveNote() {
+  const own = h('input', { type: 'text', id: 'f-love', maxlength: 60, autocomplete: 'off', placeholder: 'Or write your own' });
+  const send = text => { dialog.close(); quiet(store.plane(me, text)); flyPlane(text, me); };
+  show('Send love', 'small', h('form.sheet', { onsubmit: e => { e.preventDefault(); const v = own.value.trim(); v ? send(v) : own.focus(); } }, h('.head', {}, h('h2', {}, `A paper plane for ${nameOf(other())}`), closeX()),
+    h('p', { style: 'margin:-6px 0 16px' }, here() ? 'It flies across their screen now.' : 'It flies across their screen when they open the board.'),
+    h('.quick', {}, NOTES.map(n => h('button.btn.quiet', { type: 'button', onclick: () => send(n) }, n))),
+    h('.reply', { style: 'margin-top:16px' }, own, h('button.btn', { type: 'submit' }, 'Fly it'))));
+}
+// One question a day. Answers stay sealed until both have written.
+const question = key => { const n = Math.floor(new Date(key + 'T12:00').getTime() / 864e5); return QUESTIONS[n % QUESTIONS.length]; };
+function drawToday() {
+  if (!shell) return; const box = shell.day, typing = box.querySelector('#f-ans'); if (typing && (typing.value || typing === document.activeElement) && !daily[me]) return;
+  const q = daily.q || question(today0), mine = daily[me], theirs = daily[other()], them = nameOf(other()), p = live.planes[other()];
+  const input = h('input', { type: 'text', id: 'f-ans', maxlength: 160, autocomplete: 'off', 'aria-label': `Your answer: ${q}`, placeholder: 'Your answer' });
+  box.replaceChildren(
+    h('section.telegram', {}, h('h2', {}, q),
+      mine ? h('.answers', {}, h(`p.hand.ink-${me}`, {}, mine), theirs ? h(`p.hand.ink-${other()}`, {}, theirs) : h('p', {}, `Sealed until ${them} answers.`))
+        : h('form.reply', { onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (!v) return input.focus(); input.value = ''; daily = { ...daily, [me]: v }; quiet(store.answer(today0, me, v, q)); drawToday(); if (theirs) burst(innerWidth / 2, 320, 20); } }, input, h('button.btn', { type: 'submit' }, 'Answer')),
+      !mine && theirs ? h('p', {}, `${them} has answered. Write yours to read it.`) : null,
+      h('button.link', { type: 'button', onclick: pastDays }, 'Past answers')),
+    h('section.lastplane', {}, h('p.hand', {}, p ? `“${p.text}”` : `No plane from ${them} yet.`), h('p', {}, p ? `${them}, ${ago(p.at)}` : 'Send the first one.'), h('button.link', { type: 'button', onclick: loveNote }, p ? 'Fly one back' : 'Fly a note')));
+}
+async function pastDays() {
+  let all; try { all = await store.allDays(); } catch { return say('Past answers did not load. Check your internet.'); }
+  const l = Object.entries(all).filter(([k, d]) => k !== today0 && d.red && d.blue).sort((a, b) => b[0].localeCompare(a[0]));
+  show('Past answers', 'small', h('.sheet', {}, h('.head', {}, h('h2', {}, 'Past answers'), closeX()), l.length ? h('ul.past', {}, l.map(([, d]) => h('li', {}, h('h3', {}, d.q), ['red', 'blue'].map(i => h(`p.hand.ink-${i}`, {}, d[i]))))) : h('p', {}, 'When you both answer a daily question, it is kept here.')));
+}
+// Stamps take turns coming alive, so the page moves without shouting.
+function perform(img) {
+  if (!img || img.live || calm() || dragging) return; img.live = true; const n = new Image(); n.src = artSrc(img.dataset.art, img.dataset.ink, true);
+  n.decode().then(() => { img.src = n.src; setTimeout(() => { img.src = artSrc(img.dataset.art, img.dataset.ink); img.live = false; }, LIVE_MS); }).catch(() => { img.live = false; });
+}
+setInterval(() => {
+  if (document.hidden || dialog.open || !shell || calm()) return;
+  const l = [...document.querySelectorAll('.wall .open img[data-art]')].filter(i => { const b = i.getBoundingClientRect(); return !i.live && b.top > 0 && b.bottom < innerHeight; }); perform(l[Math.floor(Math.random() * l.length)]);
+}, 2400);
+function newDay() { const k = today(); if (k === today0) return; today0 = k; daily = {}; stopDay?.(); stopDay = store.listenDay(k, d => { daily = d; drawToday(); }); drawToday(); }
+let version;
+async function checkVersion() { try { const v = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim(); if (version && v !== version) { version = v; say('The board has something new.', 'Refresh', () => location.reload()); } version = v; } catch {} }
+function tick() { if (!S || !store) return; const d = today0; newDay(); scene?.clock(); if (d !== today0) draw(); drawHere(); if (!document.hidden) store.beat(me, Date.now()).catch(() => {}); }
+setInterval(tick, 50000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); checkVersion(); } });
+
 function tidy() {
   const u = unit(), W = wall().clientWidth, before = {}, after = {}, taken = [];
   for (const c of shown()) {
@@ -313,8 +421,8 @@ function viewCard(id) {
     const st = stepsOf(c), did = st.filter(([, s]) => s.d).length;
     stepsHead.textContent = st.length ? `Steps, ${did} of ${st.length} done` : 'Steps';
     const focusStep = steps.contains(document.activeElement) ? document.activeElement.id : null;
-    steps.replaceChildren(...st.map(([k, s]) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', id: 's-' + k, checked: s.d, onchange: e => quiet(store.patch(id, { ['steps.' + k]: { ...s, d: e.target.checked } })) }), h('span', {}, s.t)),
-      h('button.x', { type: 'button', id: 'x-' + k, 'aria-label': `Remove step: ${s.t}`, onclick: () => quiet(store.patch(id, { ['steps.' + k]: null })) }, icon('x')))));
+    steps.replaceChildren(...st.map(([k, s]) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', id: 's-' + k, checked: s.d, onchange: e => quiet(change(id, { ['steps.' + k]: { ...s, d: e.target.checked } })) }), h('span', {}, s.t)),
+      h('button.x', { type: 'button', id: 'x-' + k, 'aria-label': `Remove step: ${s.t}`, onclick: () => quiet(change(id, { ['steps.' + k]: null })) }, icon('x')))));
     if (focusStep) document.getElementById(focusStep)?.focus();
     const pct = c.cost ? Math.min(100, Math.max(0, (c.saved || 0) / c.cost * 100)) : 0;
     money.replaceChildren(...(c.cost ? [h('h3', {}, 'Money'), h('p', {}, h('b', {}, rs(c.saved)), ` saved of ${rs(c.cost)}`, (c.saved || 0) >= c.cost ? '. You have enough!' : `. ${rs(c.cost - (c.saved || 0))} to go.`),
@@ -324,9 +432,9 @@ function viewCard(id) {
     const e = eta(c.when);
     lines.replaceChildren(...[c.done ? `Delivered ${nice(c.done)}` : c.when === 'Someday' ? 'Someday' : `By ${longDate(c.when)}, ${e}`, `${whoseLabel(whoseIs(c))}, ${c.area}`, c.made > 1 ? `Posted by ${nameOf(c.by)}, ${nice(new Date(c.made).toISOString().slice(0, 10))}` : null].filter(Boolean).map(t => h('li', {}, t)));
     const sig = JSON.stringify([c.title, c.art, c.ink, c.photo, c.when, c.done, c.pins, c.area, S.people]);
-    if (sig !== last) { last = sig; holder.replaceChildren(h('.stamp', { '--tilt': '1.5deg' }, h('div', {}, face(c)), c.done ? h('.cancel', inkVars(c.ink), dated(day(c.done), 214)) : h('.mark', { style: 'pointer-events:none' }, heart(c.pins)))); }
+    if (sig !== last) { last = sig; holder.replaceChildren(h('.stamp', { '--tilt': '1.5deg' }, h('div', {}, face(c, null, true)), c.done ? h('.cancel', inkVars(c.ink), dated(day(c.done), 214)) : h('.mark', { style: 'pointer-events:none' }, heart(c.pins)))); }
   }
-  const saveForm = mini(saveIn, 'Add', v => { const n = Number(v.replace(/[,\s]|rs\.?/gi, '')); if (!Number.isFinite(n) || !n) { say('Type a number, like 5000. Use -5000 to take money out.'); return false; } quiet(store.addSaved(id, n)); });
+  const saveForm = mini(saveIn, 'Add', v => { const n = Number(v.replace(/[,\s]|rs\.?/gi, '')); if (!Number.isFinite(n) || !n) { say('Type a number, like 5000. Use -5000 to take money out.'); return false; } quiet(store.addSaved(id, n)); adopt(id); });
   let dayPhoto = null;
   if (c.donePhoto) { const img = h('img', { alt: `Photo from the day: ${c.title}`, width: 1000, height: Math.round(1000 / (c.doneRatio || 1)) }); store.photo(c.donePhoto).then(p => p && (img.src = p.data)).catch(() => say('The photo did not load. Check your internet.')); dayPhoto = c.done && h('figure', {}, img, c.doneWords && h('figcaption.hand', {}, c.doneWords)); }
   const link = c.link && safeLink(c.link), d = ym(c.when);
@@ -336,16 +444,15 @@ function viewCard(id) {
     h('.side', {}, h('.head', { style: 'margin:0 0 4px;justify-content:flex-end' }, closeX()), holder, lines,
       (link || cal) && h('.links', {}, link && h('a', { href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the link'), cal && h('a', { href: cal, target: '_blank', rel: 'noopener noreferrer' }, 'Add to Google Calendar'))),
     h('.msg', {}, h('h2', {}, c.title), dayPhoto, c.words && h('p.hand', {}, c.words),
-      h('section', {}, stepsHead, steps, !c.done && mini(stepIn, 'Add', v => { quiet(store.patch(id, { ['steps.' + crypto.randomUUID().slice(0, 8)]: { t: v, d: false, at: Date.now() } })); })),
+      h('section', {}, stepsHead, steps, !c.done && mini(stepIn, 'Add', v => { quiet(change(id, { ['steps.' + crypto.randomUUID().slice(0, 8)]: { t: v, d: false, at: Date.now() } })); })),
       h('section', {}, money, saveForm),
-      h('section', {}, h('h3', {}, 'Notes to each other'), notes, mini(noteIn, 'Send', v => { quiet(store.note(id, { by: me, text: v, at: Date.now() })); }))),
+      h('section', {}, h('h3', {}, 'Notes to each other'), notes, mini(noteIn, 'Send', v => { quiet(store.note(id, { by: me, text: v, at: Date.now() })); adopt(id); }))),
     h('.foot', {}, c.done ? h('button.btn', { type: 'button', onclick: () => deliver(id) }, 'Change photo') : h('button.btn', { type: 'button', onclick: () => deliver(id) }, 'We did it'),
       h('button.btn.quiet', { type: 'button', onclick: () => editCard(c) }, 'Edit'),
       c.done && h('button.link', { type: 'button', onclick: () => { dialog.close(); quiet(store.patch(id, { done: null })); say('Back on the board.', 'Undo', () => quiet(store.patch(id, { done: c.done }))); } }, 'Not done yet'),
       h('button.link.push', { type: 'button', onclick: () => {
-        const gone = c; dialog.close(); quiet(store.remove(id)); let back = false;
-        setTimeout(() => { if (!back) for (const p of [gone.photo, gone.donePhoto]) if (p) store.removePhoto(p).catch(() => {}); }, 8000);
-        say('Stamp removed.', 'Undo', () => { back = true; quiet(store.put(gone)); });
+        dialog.close(); quiet(store.patch(id, { gone: Date.now() }));
+        say('Stamp removed. It stays in the bin in Settings.', 'Undo', () => quiet(store.patch(id, { gone: null })));
       } }, 'Remove'))));
   if (c.done && !stepsOf(c).length) stepsHead.parentElement.hidden = true;
   refresh(); onChange = refresh;
@@ -377,9 +484,10 @@ function deliver(id) {
         const k = h('.cancel', inkVars(c.ink), dated(day(date.value), 214)), done = { ...c, ...next };
         show('Delivered', 'small', h('.finale', {}, h('.holder.slot.M', {}, h('.stamp', { '--tilt': '-2deg' }, h('div', {}, face(albumFace(done), photo?.data)), k)), h('h2', {}, 'Delivered!')));
         if (!calm()) { k.animate([{ transform: 'rotate(6deg) scale(2.3)', opacity: 0 }, { transform: 'rotate(-9deg) scale(.95)', opacity: 1, offset: .6 }, { transform: 'rotate(-9deg)' }], { duration: 420, delay: 350, fill: 'backwards', easing: 'cubic-bezier(.3,0,.2,1)' }); }
-        const saved = attempt(store.patch(id, next)); await wait(1900); await saved; dialog.close();
+        setTimeout(() => burst(innerWidth / 2, innerHeight / 2, 30), 620);
+        const saved = attempt(change(id, next)); await wait(1900); await saved; dialog.close();
         say('It is in your album now.', 'See the album', () => { find = { ...find, whose: 'all', area: '', q: '' }; view = ALBUM; draw(); scrollTo(0, 0); });
-      } else { await attempt(store.patch(id, next)); dialog.close(); say('Saved.'); }
+      } else { await attempt(change(id, next)); dialog.close(); say('Saved.'); }
       if (photo && old) store.removePhoto(old).catch(() => {});
     } catch (x) { console.error(x); if (form.isConnected) { err.textContent = 'That did not save. Check your internet and try again.'; save.disabled = false; save.textContent = label; } else { dialog.close(); say('That did not save. Check your internet and try again.'); } }
   } },
@@ -408,16 +516,16 @@ async function shrink(file) {
 const radios = (name, opts, val, cls = '', inner = (v, l) => l) => h('.picks' + cls, {}, Object.entries(opts).map(([v, label]) => h('label', { title: cls ? label : null }, h('input', { type: 'radio', name, value: v, checked: v === val, 'aria-label': label }), h('span', cls === '.inks' ? { '--c': INKS[v].B } : {}, inner(v, label)))));
 
 
-function editCard(c) {
-  let photo = null, photoSrc = null, removed = false, busy = false, artPicked = !!c;
+function editCard(c, pre = {}) {
+  let photo = null, photoSrc = null, removed = false, busy = false, artPicked = !!c || !!pre.art;
   const err = h('p.err', { role: 'alert' }), OTHER = '__other';
-  const startArea = c?.area || find.area || 'Us', d0 = c && ym(c.when), now = new Date();
+  const startArea = c?.area || pre.area || find.area || 'Us', d0 = c ? ym(c.when) : pre.when ? ym(pre.when) : null, now = new Date();
   const file = h('input', { type: 'file', accept: 'image/*', 'aria-label': 'Use a photo', onchange: () => take(file.files[0]) });
   const off = h('button.link', { type: 'button', hidden: !c?.photo, onclick: () => { photo = photoSrc = null; removed = true; file.value = ''; proof(); } }, 'Use a drawing instead');
   async function take(f) { if (!f) return; err.textContent = ''; busy = true; try { photo = await shrink(f); photoSrc = photo.data; removed = false; dialog.dirty = true; proof(); } catch (e) { err.textContent = e.message; } busy = false; }
   const text = (id, val, props) => h('input', { type: 'text', id, value: val || '', autocomplete: 'off', ...props });
   const select = (id, opts, val) => { const s = h('select', { id }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; return s; };
-  const title = text('f-title', c?.title, { maxlength: 90, placeholder: 'See the northern lights' });
+  const title = text('f-title', c?.title || pre.title, { maxlength: 90, placeholder: 'See the northern lights' });
   const words = h('textarea', { id: 'f-words', maxlength: 1200 }); words.value = c?.words || '';
   const area = select('f-area', [...allAreas().map(a => [a, a]), [OTHER, 'Other (type your own)']], startArea);
   const areaNew = text('f-area-new', '', { maxlength: 28, 'aria-label': 'Name this part of life', placeholder: 'Name it, like Family' }); areaNew.hidden = true;
@@ -427,9 +535,9 @@ function editCard(c) {
   const monthField = h('.field', {}, h('label', { for: 'f-month' }, 'Month'), month);
   const whenHint = h('p.hint', {});
   const cost = text('f-cost', c?.cost ? c.cost.toLocaleString('en-IN') : '', { inputmode: 'numeric', maxlength: 14, placeholder: '50,000' }), link = text('f-link', c?.link, { inputmode: 'url', maxlength: 600, placeholder: 'A map, a video, a shop' });
-  const ink0 = c?.ink || Object.keys(INKS)[S.cards.length % 6];
+  const ink0 = c?.ink || pre.ink || Object.keys(INKS)[S.cards.length % 6];
   const whose0 = c ? whoseIs(c) : find.whose !== 'all' ? find.whose : 'both';
-  const arts = radios('art', Object.fromEntries(Object.entries(ART).map(([k, a]) => [k, a.name])), c?.art || AREA_ART[startArea] || 'marigold', '.art', v => h('img', { src: artSrc(v, ink0), alt: '' }));
+  const arts = radios('art', Object.fromEntries(Object.entries(ART).map(([k, a]) => [k, a.name])), c?.art || pre.art || AREA_ART[startArea] || 'marigold', '.art', v => h('img', { src: artSrc(v, ink0), alt: '' }));
   const stage = h('.slot.M', {}), save = h('button.btn', { type: 'submit' }, c ? 'Save changes' : 'Post it');
   const values = () => { const v = new FormData(form), w = v.get('whose'); let a = area.value === OTHER ? areaNew.value.trim().replace(/\s+/g, ' ') : area.value; a = allAreas().find(x => x.toLowerCase() === a.toLowerCase()) || a;
     return { title: title.value.trim(), words: words.value.trim(), area: a, when: year.value ? `${year.value}-${month.value}` : 'Someday', ink: v.get('ink'), art: v.get('art'), size: v.get('size'), pins: { red: w !== 'blue', blue: w !== 'red' } }; };
@@ -461,7 +569,7 @@ function editCard(c) {
       const old = c?.photo;
       if (photo) { next.photo = await attempt(store.addPhoto(photo)); if (!next.photo) throw new Error('photo not saved'); next.ratio = photo.w / photo.h; }
       else if (removed) { next.photo = null; next.ratio = null; }
-      if (c) await attempt(store.patch(id, next));
+      if (c) await attempt(change(id, next));
       else {
         const u = wall() ? unit() : 1, W = wall()?.clientWidth || 1200, w = WIDTH[next.size] * u, a = ART[next.art];
         const taken = [...document.querySelectorAll('.wall.free .slot')].map(s => ({ l: s.offsetLeft, t: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight }));
@@ -477,7 +585,7 @@ function editCard(c) {
     h('.proof', {}, stage),
     h('.sheet', {},
       h('.head', {}, h('h2', {}, c ? 'Change this stamp' : 'Make a stamp'), closeX()),
-      h('.field', {}, h('label', { for: 'f-title' }, 'What is the dream?'), title),
+      h('.field', {}, h('label', { for: 'f-title' }, 'What is the dream?'), title, !c && h('button.link', { type: 'button', onclick: () => { const i = nextIdea(); title.value = i.title; area.value = i.area; areaNew.hidden = true; form.querySelector(`[name=art][value=${i.art}]`).checked = true; form.querySelector(`[name=ink][value=${i.ink}]`).checked = true; artPicked = true; dialog.dirty = true; proof(); } }, 'Give me an idea')),
       h('fieldset.field', {}, h('legend', {}, 'Whose dream is it?'), radios('whose', { both: 'Both of us', [me]: 'Mine', [other()]: poss(nameOf(other())) }, whose0)),
       h('.field', {}, h('label', { for: 'f-area' }, 'Part of life'), area, areaNew),
       h('.two.when', {}, h('.field', {}, h('label', { for: 'f-year' }, 'Deliver by, year'), year), monthField, whenHint),
@@ -499,6 +607,9 @@ function settings() {
   const title = h('input', { type: 'text', id: 's-title', maxlength: 40, value: S.title, autocomplete: 'off' });
   const used = a => S.cards.some(c => c.area === a), own = h('ul.own', {});
   const list = () => own.replaceChildren(...S.areas.map(a => h('li', {}, h('span', {}, a), used(a) ? h('span.hint', {}, 'in use') : h('button.link', { type: 'button', 'aria-label': `Remove ${a}`, onclick: () => quiet(store.removeArea(a)) }, 'Remove'))));
+  const still = h('input', { type: 'checkbox', id: 's-still', checked: !document.documentElement.classList.contains('still'), onchange: e => { document.documentElement.classList.toggle('still', !e.target.checked); local('still', e.target.checked ? '0' : '1'); } });
+  const bin = h('ul.own', {}), binBox = h('.field', {}, h('b', {}, 'Bin'), bin);
+  const drawBin = () => { binBox.hidden = !S.bin.length; bin.replaceChildren(...S.bin.slice().sort((a, b) => b.gone - a.gone).map(c => h('li', {}, h('span', {}, c.title), h('span.pair', {}, h('button.link', { type: 'button', 'aria-label': `Put back ${c.title}`, onclick: () => quiet(store.patch(c.id, { gone: null })) }, 'Put back'), h('button.link', { type: 'button', 'aria-label': `Delete ${c.title} for ever`, onclick: e => { if (e.target.textContent !== 'Sure?') { e.target.textContent = 'Sure?'; return; } quiet(store.remove(c.id)); for (const p of [c.photo, c.donePhoto]) if (p) store.removePhoto(p).catch(() => {}); } }, 'Delete'))))); }; drawBin();
   const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Restore a backup', onchange: () => restore(file.files[0]) });
   list();
   show('Settings', 'small', h('form.sheet', { onsubmit: e => {
@@ -509,16 +620,17 @@ function settings() {
     h('.two', {}, h('.field', {}, h('label', { for: 's-' + me }, 'Your name'), mine), h('.field', {}, h('label', { for: 's-' + other() }, 'Your partner’s name'), theirs)),
     h('.field', {}, h('label', { for: 's-title' }, 'Name of the board'), title),
     S.areas.length ? h('.field', {}, h('b', {}, 'Your own parts of life'), own) : null,
+    h('.field', {}, h('label.check', {}, still, 'Moving pictures')), binBox,
     h('.field', {}, h('b', {}, 'Backup'), h('p.hint', {}, 'One file with every dream and photo. Keep it somewhere safe.'),
       h('.row', { style: 'margin-top:8px' }, h('button.btn.quiet', { type: 'button', onclick: backup }, 'Download'), h('.photo-pick', { style: 'margin:0' }, h('.btn.quiet', {}, 'Restore', file)))),
     h('.row', {}, h('button.btn', { type: 'submit' }, 'Save'), !store.sample && h('button.link.push', { type: 'button', onclick: () => gate.signOut() }, 'Sign out'))));
-  onChange = list;
+  onChange = () => { list(); drawBin(); };
 }
 async function backup() {
   say('Packing your backup…');
   try {
-    const photos = {}; for (const c of S.cards) for (const p of [c.photo, c.donePhoto]) if (p) photos[p] = await store.photo(p);
-    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ app: 'our-post', version: 1, title: S.title, areas: S.areas, cards: S.cards, photos })], { type: 'application/json' })), download: `our-board-${today()}.json` });
+    const photos = {}; for (const c of [...S.cards, ...S.bin]) for (const p of [c.photo, c.donePhoto]) if (p) photos[p] = await store.photo(p);
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ app: 'our-post', version: 1, title: S.title, areas: S.areas, cards: [...S.cards, ...S.bin], photos })], { type: 'application/json' })), download: `our-board-${today()}.json` });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('Backup downloaded.');
   } catch (e) { console.error(e); say('A photo did not load, so the backup stopped. Check your internet and try again.'); }
 }
@@ -527,7 +639,7 @@ async function restore(f) {
   try {
     const b = JSON.parse(await f.text()), ok = i => /^[\w-]{1,64}$/.test(i);
     if (b.app !== 'our-post' || !Array.isArray(b.cards)) throw new Error('wrong file');
-    const have = new Set(S.cards.map(c => c.id)), add = b.cards.filter(c => ok(c.id) && !have.has(c.id) && c.title); // never writes over what is there
+    const have = new Set([...S.cards, ...S.bin].map(c => c.id)), add = b.cards.filter(c => ok(c.id) && !have.has(c.id) && c.title); // never writes over what is there
     say('Restoring…');
     for (const c of add) { for (const p of [c.photo, c.donePhoto]) if (p && ok(p) && /^data:image\//.test(b.photos?.[p]?.data)) await attempt(store.addPhoto(b.photos[p], p)); await attempt(store.put(c)); }
     for (const a of b.areas || []) await attempt(store.addArea(String(a).slice(0, 28)));
@@ -537,7 +649,7 @@ async function restore(f) {
 
 /* ---------- start ---------- */
 function start(user) {
-  let ok = true, opening, claiming, greeted;
+  let ok = true, opening, claiming, greeted, seeding;
   const seenKey = 'seen-' + store.uid; try { seen = +localStorage.getItem(seenKey) || 0; } catch {}
   const fail = e => {
     if (!ok) return; ok = false; console.error(e); if (dialog.open) dialog.close();
@@ -547,10 +659,12 @@ function start(user) {
     if (!ok) return;
     const seat = ['red', 'blue'].find(i => s.people[i]?.uid === store.uid);
     if (!seat) { claiming ||= store.claim((user.displayName || 'Me').split(' ')[0].slice(0, 24)).catch(fail); return; } // first visit
+    s.bin = s.cards.filter(c => c.gone); s.cards = s.cards.filter(c => !c.gone);
     S = s; me = seat;
-    await (opening ||= breakSeal()); if (!ok) return; draw();
+    if (!store.sample && !s.seeded && !seeding) { seeding = true; store.seed(starters()).catch(e => { console.warn('starters', e); seeding = false; }); }
+    await (opening ||= breakSeal()); if (!ok) return; draw(); newDay();
     if (!greeted) {
-      greeted = true; const n = S.cards.filter(isNew).length;
+      greeted = true; store.listenLive(onLive); tick(); checkVersion(); const n = S.cards.filter(isNew).length;
       if (n) say(`${nameOf(other())} left something new on ${n} ${n === 1 ? 'stamp' : 'stamps'}.`);
       try { if (!store.sample) localStorage.setItem(seenKey, Date.now()); } catch {}
     }

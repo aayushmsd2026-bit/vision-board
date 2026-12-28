@@ -1,4 +1,4 @@
-import { ART, artSrc } from './art.js';
+import { ART, artSrc } from './art.js?v=20261228204303';
 // Two places a board can live: Firebase (real) or memory (sample).
 const uid = () => crypto.randomUUID();
 export const TITLE = 'Our someday';
@@ -24,7 +24,7 @@ export function sampleStore() {
   ];
   for (const [id, art, ink] of [['s9', 'tent', 'blue'], ['s10', 'cat', 'violet'], ['s11', 'marigold', 'sky']]) photos[id] = { w: ART[art].w, h: ART[art].h, data: artSrc(art, ink) };
   let people = { red: { name: 'You', uid: 'me' }, blue: { name: 'Love', uid: 'you' } }, title = TITLE, areas = ['Just for fun'];
-  let tell = () => {};
+  let tell = () => {}, tellLive = () => {}, live = { planes: { blue: { text: 'Good morning, partner', at: Date.now() - 4e6 } }, presence: { blue: Date.now() + 9e8 } }, days = { yesterday: { q: 'What should we never stop doing?', red: 'Evening walks.', blue: 'Sharing the last momo.' } }, tellDay = () => {};
   const push = () => tell({ cards: structuredClone(cards), people: structuredClone(people), title, areas: [...areas] });
   const edit = (id, f) => { cards = cards.map(x => { if (x.id !== id) return x; const y = structuredClone(x); f(y); return y; }); push(); };
   // "steps.abc" style keys work the same way here as in Firestore
@@ -32,7 +32,11 @@ export function sampleStore() {
   return {
     sample: true, uid: 'me',
     listen(f) { tell = f; push(); },
-    async claim() {},
+    async claim() {}, async seed() {},
+    listenLive(f) { tellLive = f; f(live); }, listenDay(d, f) { tellDay = () => f(days[d] || {}); tellDay(); return () => {}; }, async beat() {},
+    async answer(d, ink, text, q) { days[d] = { ...days[d], q, [ink]: text }; tellDay(); setTimeout(() => { days[d].blue ||= 'You first... okay: anything with you.'; tellDay(); }, 2500); },
+    async allDays() { return days; },
+    async plane(ink, text) { live = { ...live, planes: { ...live.planes, [ink]: { text, at: Date.now() } } }; tellLive(live); setTimeout(() => { live = { ...live, planes: { ...live.planes, blue: { text: 'Got it. Love you too!', at: Date.now() } } }; tellLive(live); }, 7500); },
     photo: async id => photos[id],
     async addPhoto(p, id = uid()) { photos[id] = p; return id; },
     async removePhoto(id) { delete photos[id]; },
@@ -50,7 +54,7 @@ export function sampleStore() {
 }
 
 export async function firebaseGate(config) {
-  const f = await import('./vendor/firebase.js');
+  const f = await import('./vendor/firebase.js?v=20261228204303');
   const app = f.initializeApp(config), auth = f.getAuth(app);
   let db, stops = [], cache = {};
   const open = () => db ||= f.initializeFirestore(app, { localCache: f.persistentLocalCache({ tabManager: f.persistentMultipleTabManager() }) });
@@ -73,7 +77,7 @@ export async function firebaseGate(config) {
           stops = [
             f.onSnapshot(f.collection(d, 'cards'), q => { s.cards = q.docs.map(x => ({ ...x.data(), id: x.id })); go(); }, fail),
             f.onSnapshot(f.collection(d, 'people'), q => { s.people = Object.fromEntries(q.docs.map(x => [x.id, x.data()])); go(); }, fail),
-            f.onSnapshot(ref('board', 'main'), x => { s.title = x.data()?.title || TITLE; s.areas = x.data()?.areas || []; go(); }, fail)
+            f.onSnapshot(ref('board', 'main'), x => { s.title = x.data()?.title || TITLE; s.areas = x.data()?.areas || []; s.seeded = !!x.data()?.seeded; go(); }, fail)
           ];
         },
         photo: id => cache[id] ||= f.getDoc(ref('photos', id)).then(x => x.data()).catch(e => { delete cache[id]; throw e; }),
@@ -85,6 +89,25 @@ export async function firebaseGate(config) {
           if (!free) throw Object.assign(new Error('full'), { code: 'full' });
           tx.set(ref('people', free[0]), { uid: user.uid, name: free[1]?.name || name });
         }),
+        // Starter stamps go in once, only on a board the server says is empty.
+        async seed(cards) {
+          if (!(await f.getDocsFromServer(f.collection(d, 'cards'))).empty) return f.setDoc(ref('board', 'main'), { seeded: true }, { merge: true });
+          return f.runTransaction(d, async tx => {
+            if ((await tx.get(ref('board', 'main'))).data()?.seeded) return;
+            for (const { id, ...c } of cards) tx.set(ref('cards', id), { ...c, made: 1 });
+            tx.set(ref('board', 'main'), { seeded: true }, { merge: true });
+          });
+        },
+        listenLive(tell) {
+          const l = { planes: {}, presence: {} }, soft = e => console.warn('live', e.code);
+          stops.push(f.onSnapshot(f.collection(d, 'planes'), q => { l.planes = Object.fromEntries(q.docs.map(x => [x.id, x.data()])); tell(l); }, soft),
+            f.onSnapshot(f.collection(d, 'presence'), q => { l.presence = Object.fromEntries(q.docs.map(x => [x.id, x.data().at])); tell(l); }, soft));
+        },
+        listenDay(key, tell) { const s = f.onSnapshot(ref('daily', key), x => tell(x.data() || {}), e => console.warn('daily', e.code)); stops.push(s); return s; },
+        answer: (key, ink, text, q) => f.setDoc(ref('daily', key), { q, [ink]: text }, { merge: true }),
+        allDays: async () => Object.fromEntries((await f.getDocs(f.collection(d, 'daily'))).docs.map(x => [x.id, x.data()])),
+        plane: (ink, text) => f.setDoc(ref('planes', ink), { text, at: Date.now() }),
+        beat: (ink, at) => f.setDoc(ref('presence', ink), { at }),
         async addPhoto(p, id = uid()) { cache[id] = Promise.resolve(p); const w = f.setDoc(ref('photos', id), p); if (navigator.onLine) await w; else w.catch(() => {}); return id; },
         removePhoto: id => f.deleteDoc(ref('photos', id)),
         put: ({ id, ...c }) => f.setDoc(ref('cards', id), c),
