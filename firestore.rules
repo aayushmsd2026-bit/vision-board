@@ -1,0 +1,19 @@
+// Paste this in Firebase > Firestore Database > Rules, then press Publish.
+// Put your two Gmail addresses there, in small letters.
+// Do NOT save your real addresses in this GitHub file.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOneOfUs() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'FIRST_EMAIL@gmail.com',
+          'SECOND_EMAIL@gmail.com'
+        ];
+    }
+    match /{document=**} {
+      allow read, write: if isOneOfUs();
+    }
+  }
+}
