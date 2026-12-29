@@ -11,7 +11,8 @@ Two people use this board with real, private records. The records live in Firest
 - Do not loosen `firestore.rules`. The real emails are only in the Firebase console. Never write names or emails in this public repository.
 
 ## What is stored
-- `cards/{id}`: title, words, area, when (`Someday` or `YYYY-MM`), ink, art, size, photo, ratio, x, y, z, tilt, pins `{red, blue}`, by, made, notes `[{by, text, at}]`, steps `{id: {t, d, at} | null}`, cost, saved, link, done (`YYYY-MM-DD` | null), donePhoto, doneRatio, doneWords, starter, gone
+- `cards/{id}`: title, words, area, when (`Someday` or `YYYY-MM`), ink, art, size, photo, ratio, x, y, z, tilt, pins `{red, blue}`, by, made, notes `[{by, text, at}]`, steps `{id: {t, d, at} | null}`, cost, saved, link, done (`YYYY-MM-DD` | null), donePhoto, doneRatio, doneWords, starter, gone, why, habit `{t, n}` | null (n = times a week, 7 = every day), reveal (`false` turns the picture effect off)
+- `logs/{cardId}`: red `{YYYY-MM-DD: true|false}`, blue (habit days, written with merge)
 - `photos/{id}`: data (JPEG data URL under 700 kB), w, h
 - `people/{red|blue}`: uid, name
 - `board/main`: title, areas, seeded

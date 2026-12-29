@@ -1,4 +1,5 @@
-import { ART, artSrc } from './art.js?v=20261228204303';
+import { ART, artSrc } from './art.js?v=20261229120038';
+import { dayKey, shift } from './habits.js?v=20261229120038';
 // Two places a board can live: Firebase (real) or memory (sample).
 const uid = () => crypto.randomUUID();
 export const TITLE = 'Our someday';
@@ -10,10 +11,10 @@ export function sampleStore() {
   const steps = (...l) => Object.fromEntries(l.map(([t, d], i) => ['s' + i, { t, d: !!d, at: i }]));
   const c = (id, o) => ({ id, words: '', area: 'Us', when: 'Someday', ink: 'red', art: 'birds', photo: null, size: 'M', tilt: 0, z: 1, done: null, pins: both, by: 'red', made: 1, notes: [], steps: {}, cost: null, saved: 0, link: '', x: 0, y: 0, ...o });
   let cards = [
-    c('1', { title: 'Row across Rara Lake at sunrise', art: 'boat', ink: 'blue', area: 'Travel', when: at(16), x: .01, y: 34, tilt: -2.2, words: 'Early bus, warm jackets, one thermos. No phones until breakfast.', cost: 60000, saved: 18000, steps: steps(['Pick the dates', 1], ['Ask for leave'], ['Book the jeep']), notes: [{ by: 'blue', text: 'I am not rowing back.', at: 1 }, { by: 'red', text: 'You row there, I row back. Deal.', at: 2 }] }),
+    c('1', { title: 'Row across Rara Lake at sunrise', art: 'boat', ink: 'blue', area: 'Travel', when: at(16), x: .01, y: 34, tilt: -2.2, why: 'We always say one day. This is the day we stop saying it.', words: 'Early bus, warm jackets, one thermos. No phones until breakfast.', cost: 60000, saved: 18000, steps: steps(['Pick the dates', 1], ['Ask for leave'], ['Book the jeep']), notes: [{ by: 'blue', text: 'I am not rowing back.', at: 1 }, { by: 'red', text: 'You row there, I row back. Deal.', at: 2 }] }),
     c('2', { title: 'A brick house with flower pots', art: 'house', ink: 'gold', area: 'Home', x: .3, y: 10, tilt: 1.6, words: 'Two rooms are enough to start.' }),
-    c('3', { title: 'See the Himalaya from Poon Hill', art: 'himal', ink: 'red', area: 'Travel', when: at(4), size: 'L', x: .69, y: 30, tilt: -1.2, pins: red }),
-    c('4', { title: 'Tea together every morning', art: 'tea', ink: 'sky', when: at(1), x: .99, y: 14, tilt: 2.4, size: 'S', by: 'blue' }),
+    c('3', { title: 'See the Himalaya from Poon Hill', art: 'himal', ink: 'red', area: 'Travel', when: at(4), size: 'L', x: .69, y: 30, tilt: -1.2, pins: red, why: 'To feel small in a good way.', habit: { t: 'Climb stairs for 15 minutes', n: 7 }, steps: steps(['Buy good shoes', 1], ['Walk 10 km in one day', 1], ['Book the lodge'], ['Pack']) }),
+    c('4', { title: 'Tea together every morning', art: 'tea', ink: 'sky', when: at(1), x: .99, y: 14, tilt: 2.4, size: 'S', by: 'blue', habit: { t: 'Tea with no phones', n: 4 } }),
     c('5', { title: 'Six months of expenses saved', art: 'bank', ink: 'violet', area: 'Money', when: at(11), x: .975, y: 396, tilt: -2.4, cost: 300000, saved: 120000 }),
     c('6', { title: 'My own little shop', art: 'shop', ink: 'green', area: 'Work', when: at(40), x: .6, y: 452, tilt: 2, pins: blue, by: 'blue', words: 'Books in front, coffee at the back.' }),
     c('7', { title: 'Learn to swim', art: 'fish', ink: 'violet', area: 'Health', when: at(7), size: 'S', x: .03, y: 478, tilt: 2.6, pins: blue, by: 'blue' }),
@@ -23,8 +24,11 @@ export function sampleStore() {
     c('11', { title: 'Grow marigolds for Tihar', art: 'marigold', ink: 'gold', area: 'Home', when: at(-1), done: at(-1) + '-08', donePhoto: 's11', doneRatio: .81 })
   ];
   for (const [id, art, ink] of [['s9', 'tent', 'blue'], ['s10', 'cat', 'violet'], ['s11', 'marigold', 'sky']]) photos[id] = { w: ART[art].w, h: ART[art].h, data: artSrc(art, ink) };
+  const logs = { 3: { red: {} }, 4: { red: {}, blue: {} } };
+  for (let i = 1; i < 10; i++) logs[3].red[shift(dayKey(), -i)] = true;
+  for (let i = 0; i < 24; i++) { if (i && i % 2) logs[4].red[shift(dayKey(), -i)] = true; if (i % 3 !== 1) logs[4].blue[shift(dayKey(), -i)] = true; }
   let people = { red: { name: 'You', uid: 'me' }, blue: { name: 'Love', uid: 'you' } }, title = TITLE, areas = ['Just for fun'];
-  let tell = () => {}, tellLive = () => {}, live = { planes: { blue: { text: 'Good morning, partner', at: Date.now() - 4e6 } }, presence: { blue: Date.now() + 9e8 } }, days = { yesterday: { q: 'What should we never stop doing?', red: 'Evening walks.', blue: 'Sharing the last momo.' } }, tellDay = () => {};
+  let tell = () => {}, tellLogs = () => {}, tellLive = () => {}, live = { planes: { blue: { text: 'Good morning, partner', at: Date.now() - 4e6 } }, presence: { blue: Date.now() + 9e8 } }, days = { yesterday: { q: 'What should we never stop doing?', red: 'Evening walks.', blue: 'Sharing the last momo.' } }, tellDay = () => {};
   const push = () => tell({ cards: structuredClone(cards), people: structuredClone(people), title, areas: [...areas] });
   const edit = (id, f) => { cards = cards.map(x => { if (x.id !== id) return x; const y = structuredClone(x); f(y); return y; }); push(); };
   // "steps.abc" style keys work the same way here as in Firestore
@@ -33,6 +37,7 @@ export function sampleStore() {
     sample: true, uid: 'me',
     listen(f) { tell = f; push(); },
     async claim() {}, async seed() {},
+    listenLogs(f) { tellLogs = () => f(structuredClone(logs)); tellLogs(); }, async log(id, ink, k, on) { ((logs[id] ||= {})[ink] ||= {})[k] = on; tellLogs(); }, async putLogs(id, l) { logs[id] = l; tellLogs(); }, async removeLogs(id) { delete logs[id]; tellLogs(); },
     listenLive(f) { tellLive = f; f(live); }, listenDay(d, f) { tellDay = () => f(days[d] || {}); tellDay(); return () => {}; }, async beat() {},
     async answer(d, ink, text, q) { days[d] = { ...days[d], q, [ink]: text }; tellDay(); setTimeout(() => { days[d].blue ||= 'You first... okay: anything with you.'; tellDay(); }, 2500); },
     async allDays() { return days; },
@@ -54,7 +59,7 @@ export function sampleStore() {
 }
 
 export async function firebaseGate(config) {
-  const f = await import('./vendor/firebase.js?v=20261228204303');
+  const f = await import('./vendor/firebase.js?v=20261229120038');
   const app = f.initializeApp(config), auth = f.getAuth(app);
   let db, stops = [], cache = {};
   const open = () => db ||= f.initializeFirestore(app, { localCache: f.persistentLocalCache({ tabManager: f.persistentMultipleTabManager() }) });
@@ -103,6 +108,9 @@ export async function firebaseGate(config) {
           stops.push(f.onSnapshot(f.collection(d, 'planes'), q => { l.planes = Object.fromEntries(q.docs.map(x => [x.id, x.data()])); tell(l); }, soft),
             f.onSnapshot(f.collection(d, 'presence'), q => { l.presence = Object.fromEntries(q.docs.map(x => [x.id, x.data().at])); tell(l); }, soft));
         },
+        listenLogs(tell) { stops.push(f.onSnapshot(f.collection(d, 'logs'), q => tell(Object.fromEntries(q.docs.map(x => [x.id, x.data()]))), e => console.warn('logs', e.code))); },
+        log: (id, ink, k, on) => f.setDoc(ref('logs', id), { [ink]: { [k]: on } }, { merge: true }),
+        putLogs: (id, l) => f.setDoc(ref('logs', id), l, { merge: true }), removeLogs: id => f.deleteDoc(ref('logs', id)),
         listenDay(key, tell) { const s = f.onSnapshot(ref('daily', key), x => tell(x.data() || {}), e => console.warn('daily', e.code)); stops.push(s); return s; },
         answer: (key, ink, text, q) => f.setDoc(ref('daily', key), { q, [ink]: text }, { merge: true }),
         allDays: async () => Object.fromEntries((await f.getDocs(f.collection(d, 'daily'))).docs.map(x => [x.id, x.data()])),

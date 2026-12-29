@@ -1,8 +1,9 @@
-import { firebaseConfig } from './config.js?v=20261228204303';
-import { sampleStore, firebaseGate, TITLE } from './store.js?v=20261228204303';
-import { ART, INKS, AREA_ART, artSrc, LIVE_MS } from './art.js?v=20261228204303';
-import { IDEAS, QUESTIONS, NOTES, starters } from './ideas.js?v=20261228204303';
-import { makeScene, makeStreet, burst, flyPlane, calmMode } from './scene.js?v=20261228204303';
+import { firebaseConfig } from './config.js?v=20261229120038';
+import { sampleStore, firebaseGate, TITLE } from './store.js?v=20261229120038';
+import { ART, INKS, AREA_ART, artSrc, LIVE_MS } from './art.js?v=20261229120038';
+import { IDEAS, QUESTIONS, NOTES, starters } from './ideas.js?v=20261229120038';
+import { makeScene, makeStreet, burst, flyPlane, calmMode } from './scene.js?v=20261229120038';
+import { dayKey, shift, sunday, streak, streakText, everyText } from './habits.js?v=20261229120038';
 
 const AREAS = ['Travel', 'Home', 'Us', 'Work', 'Money', 'Health', 'Learning'];
 const SIZES = { S: 'Small', M: 'Medium', L: 'Large' }, WIDTH = { S: 188, M: 246, L: 350 };
@@ -11,7 +12,7 @@ const BOARD = 'Board', YEARS = 'By date', ALBUM = 'Delivered';
 const app = document.getElementById('app'), dialog = document.getElementById('dialog'), toast = document.getElementById('toast');
 let store, gate, S, me, view = BOARD, find = { whose: 'all', area: '', q: '', sort: 'soon' }, toolsOpen = false, onChange = null, seen = 0, fresh = null, dragging = false, waiting = false, arrived = false;
 const calm = calmMode;
-let shell = null, scene, live = { planes: {}, presence: {} }, today0 = '', daily = {}, stopDay = null, ideaAt = Math.floor(Math.random() * IDEAS.length), lastSig = '';
+let shell = null, scene, live = { planes: {}, presence: {} }, today0 = '', logs = {}, daily = {}, stopDay = null, ideaAt = Math.floor(Math.random() * IDEAS.length), lastSig = '';
 const local = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 if (local('still') === '1') document.documentElement.classList.add('still');
 const wait = ms => new Promise(r => setTimeout(r, calm() ? 0 : ms));
@@ -60,7 +61,7 @@ const day = s => new Date(s + 'T12:00');
 function say(msg, action, fn) {
   clearTimeout(say.t);
   toast.replaceChildren(msg, ...(action ? [h('button', { type: 'button', onclick: () => { toast.hidden = true; fn(); } }, action)] : []));
-  toast.hidden = false; say.t = setTimeout(() => toast.hidden = true, action ? 7000 : 4000);
+  (dialog.open ? dialog : document.body).append(toast); toast.hidden = false; say.t = setTimeout(() => toast.hidden = true, action ? 7000 : 4000);
 }
 // With no internet Firestore keeps the change and sends it later, so do not wait for ever.
 const attempt = p => Promise.race([Promise.resolve(p), new Promise(r => setTimeout(() => { r(); if (!navigator.onLine) say('Saved on this device. It will sync when you are online.'); }, navigator.onLine ? 12000 : 500))]).catch(e => { console.error(e); say('That did not save. Check your internet and try again.'); throw e; });
@@ -147,6 +148,8 @@ function drawMark(c) {
 const inkVars = i => { const k = INKS[i] || INKS.red; return { '--B': k.B, '--T': k.T }; };
 
 // The printed face of a stamp. Used on the board, on the postcard and in the maker.
+const growing = c => c.reveal !== false && !c.done && stepsOf(c).length > 0;
+const progress = c => { const s = stepsOf(c); return s.length ? s.filter(([, x]) => x.d).length / s.length : 1; };
 function face(c, src, moving) {
   const art = ART[c.art] || ART.birds, photo = c.photo || src, d = ym(c.when);
   const img = h('img', { alt: '', width: photo ? 600 : art.w * 2, height: photo ? Math.round(600 / (c.ratio || 1)) : art.h * 2 });
@@ -155,13 +158,19 @@ function face(c, src, moving) {
   else { img.src = artSrc(c.art, c.ink, moving && !calm()); img.dataset.art = c.art; img.dataset.ink = c.ink; }
   const steps = stepsOf(c), n = monthsLeft(c.when);
   const extra = c.done ? '' : n <= 3 ? eta(c.when) : steps.length ? `${steps.filter(([, s]) => s.d).length} of ${steps.length} steps` : '';
-  return [h('span.print', inkVars(c.ink), h('span.denom', {}, h('i', { lang: 'ne' }, 'हाम्रो हुलाक'), d ? h('b', {}, h('small', {}, MONTHS[d.m].slice(0, 3)), ' ' + d.y) : h('b.some', {}, 'someday')), h('span.pic' + (photo ? '' : '.grain'), {}, img)),
-    h('span.cap', {}, h('strong', {}, c.title), h('em', {}, `${whoseLabel(whoseIs(c))}, ${c.area}`, extra && h('span' + (n < 0 ? '.late' : ''), {}, extra[0].toUpperCase() + extra.slice(1))))];
+  return [h('span.print', inkVars(c.ink), h('span.denom', {}, h('i', { lang: 'ne' }, 'हाम्रो हुलाक'), d ? h('b', {}, h('small', {}, MONTHS[d.m].slice(0, 3)), ' ' + d.y) : h('b.some', {}, 'someday')), h('span.pic' + (photo ? '' : '.grain') + (growing(c) ? photo ? '.sharpen' : '.fillup' : ''), growing(c) ? { '--p': progress(c) } : {}, growing(c) && !photo && h('img.under', { alt: '', src: artSrc(c.art, c.ink), width: art.w * 2, height: art.h * 2 }), img)),
+    h('span.cap', {}, h('strong', {}, c.title), h('em', {}, `${whoseLabel(whoseIs(c))}, ${c.area}`, extra && h('span' + (n < 0 ? '.late' : ''), {}, extra[0].toUpperCase() + extra.slice(1)), c.habit && !c.done && c.id && h('span.streak', { 'data-id': c.id }, streakLine(c))))];
 }
 const albumFace = c => c.donePhoto ? { ...c, photo: c.donePhoto, ratio: c.doneRatio } : c;
+// Turn the stamp over to read its back.
+function flipOpen(slot, id) {
+  if (calm()) return viewCard(id);
+  const s = slot.querySelector('.stamp'), t = getComputedStyle(s).transform, base = t === 'none' ? '' : t;
+  s.animate([{ transform: `${base} perspective(900px) rotateY(0deg)` }, { transform: `${base} perspective(900px) rotateY(88deg)` }], { duration: 190, easing: 'cubic-bezier(.5,0,.9,.5)' }).onfinish = () => { viewCard(id); dialog.animate([{ transform: 'perspective(1600px) rotateY(-84deg)', opacity: 1 }, { transform: 'perspective(1600px) rotateY(0deg)', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.16,1,.3,1)' }); };
+}
 function drawCard(c, free, i) {
   const open = h('button.open', { type: 'button', 'data-id': c.id, title: free ? 'Open. Drag, or use the arrow keys, to move.' : null,
-    onclick: () => { if (!open.dragged) viewCard(c.id); open.dragged = false; } }, face(c.done ? albumFace(c) : c));
+    onclick: () => { if (!open.dragged) flipOpen(slot, c.id); open.dragged = false; } }, face(c.done ? albumFace(c) : c));
   const slot = h(`.slot.${c.size}`, { '--w': WIDTH[c.done ? 'S' : c.size] + 'px', '--i': i }, h('.stamp' + (fresh === c.id ? '.fresh-hit' : ''), { '--tilt': `${c.tilt || 0}deg` }, open, isNew(c) && h('span.new', {}, 'New'), c.done ? h('.cancel', inkVars(c.ink), dated(day(c.done), 214)) : drawMark(c)));
   slot.id = 'c-' + c.id;
   if (free) movable(slot, open, c);
@@ -255,7 +264,7 @@ function fillGaps() {
 function wallFor(list, free, add) {
   const cards = l => l.map((c, i) => drawCard(c, free, i));
   if (!list.length && filtering()) return h('.wall', {}, h('.empty', {}, h('h2', {}, 'Nothing here'), h('p', {}, 'No stamp matches this filter.'), h('button.btn', { type: 'button', onclick: clearFind }, 'Show everything')));
-  if (view === ALBUM) return h('.wall.album', {}, h('.rack', {}, list.length ? [cards(list), pockets(list.length)] : h('.empty.album-empty', {}, h('h2', {}, 'Nothing delivered yet'), h('p', {}, 'When a dream comes true, open it and press “We did it”. Add a photo from the day and it moves into this album.'))));
+  if (view === ALBUM) return h('div', {}, yearBar(), h('.wall.album', {}, h('.rack', {}, list.length ? [cards(list), pockets(list.length)] : h('.empty.album-empty', {}, h('h2', {}, 'Nothing delivered yet'), h('p', {}, 'When a dream comes true, open it and press “We did it”. Add a photo from the day and it moves into this album.')))));
   if (!list.length) return h('.wall', {}, h('.empty', {}, h('h2', {}, 'What do you two want?'), h('p', {}, 'A place, a home, a habit, a number. Turn it into your first stamp. You can change it any time.'), h('button.btn', { type: 'button', onclick: add }, 'Make the first stamp')));
   if (view === YEARS) {
     const years = [...new Set(list.map(c => c.when.slice(0, 4)))];
@@ -281,9 +290,9 @@ function draw() {
   const q = h('input', { type: 'text', inputmode: 'search', enterkeyhint: 'search', id: 't-q', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', value: find.q, oninput: e => { find.q = e.target.value; clearTimeout(q.t); q.t = setTimeout(draw, 220); } });
   const active = (find.area ? 1 : 0) + (find.q ? 1 : 0);
   if (!shell) {
-    shell = { top: h('header', {}), day: h('.today', {}), tools: h('div', {}), wall: h('div', {}), foot: h('div', {}) };
+    shell = { top: h('header', {}), day: h('.today', {}), rounds: h('div', {}), tools: h('div', {}), wall: h('div', {}), foot: h('div', {}) };
     scene = makeScene({ onRandom: surprise, onLove: loveNote, onNext: () => scene.next && viewCard(scene.next) });
-    app.replaceChildren(shell.top, scene.root, shell.day, shell.tools, shell.wall, shell.foot); scene.clock(); drawToday();
+    app.replaceChildren(shell.top, scene.root, shell.day, shell.rounds, shell.tools, shell.wall, shell.foot); scene.clock(); drawToday();
   }
   scene.next = next?.id; scene.update({ next: !!next, title: next?.title, when: next && eta(next.when) });
   shell.top.replaceChildren(
@@ -318,7 +327,7 @@ function draw() {
     if (keep) document.getElementById(keep)?.querySelector(onMark ? '.mark' : '.open')?.focus({ preventScroll: true });
     if (focusId) { const e = document.getElementById(focusId); e?.focus({ preventScroll: true }); if (caret != null) e?.setSelectionRange(caret, caret); }
   }
-  fresh = null; onChange?.(); drawHere();
+  fresh = null; onChange?.(); drawHere(); drawRounds();
 }
 /* ---------- little pleasures ---------- */
 function startersBar(live) {
@@ -349,6 +358,66 @@ function loveNote() {
     h('p', { style: 'margin:-6px 0 16px' }, here() ? 'It flies across their screen now.' : 'It flies across their screen when they open the board.'),
     h('.quick', {}, NOTES.map(n => h('button.btn.quiet', { type: 'button', onclick: () => send(n) }, n))),
     h('.reply', { style: 'margin-top:16px' }, own, h('button.btn', { type: 'submit' }, 'Fly it'))));
+}
+/* ---------- habits: a small promise tied to a dream ---------- */
+const doers = c => ['red', 'blue'].filter(i => c.pins?.[i]);
+const streakLine = c => { const who = c.pins?.[me] ? me : doers(c)[0]; return who ? streakText(streak(logs[c.id]?.[who], c.habit.n, dayKey()), c.habit.n) : ''; };
+function mark(c, k = dayKey(), el) {
+  const on = !logs[c.id]?.[me]?.[k], mate = other(), first = (logs[c.id]?.[mate] || {})[k];
+  quiet(store.log(c.id, me, k, on)); adopt(c.id);
+  if (!on || k !== dayKey()) return;
+  const s = streak({ ...logs[c.id]?.[me], [k]: true }, c.habit.n, k), b = el?.getBoundingClientRect(), big = [7, 30, 50, 100, 365].includes(s.n) && s.unit === 'day' && s.n;
+  if (b && (big || (first && c.pins[mate]))) burst(b.left + b.width / 2, b.top + b.height / 2, big ? 30 : 16);
+  say(big ? `${big} days in a row!` : first && c.pins[mate] ? 'You both did it today.' : s.n > 1 ? `Stamped. ${s.n} ${s.unit} streak.` : 'Stamped for today.');
+}
+function drawRounds() {
+  if (!shell) return;
+  const act = document.activeElement?.closest?.('.rounds button')?.id, l = S.cards.filter(c => c.habit && !c.done && c.pins?.[me]), now = dayKey();
+  if (!l.length) return shell.rounds.replaceChildren();
+  const left = l.filter(c => !logs[c.id]?.[me]?.[now]).length;
+  shell.rounds.replaceChildren(h('section.rounds', {}, h('h2', {}, left ? 'Today’s rounds' : 'Rounds done for today'), h('ul', {}, l.map(c => {
+    const mine = logs[c.id]?.[me] || {}, s = streak(mine, c.habit.n, now), did = !!mine[now], mate = c.pins[other()] && other();
+    const b = h('button.press.ink-' + me, { type: 'button', id: 'p-' + c.id, 'aria-pressed': String(did), 'aria-label': `${c.habit.t}, ${did ? 'done today' : 'not done yet today'}`, onclick: () => mark(c, now, b) }, h('b', {}, did ? String(new Date().getDate()) : ''), h('span', {}, did ? MONTHS[new Date().getMonth()].slice(0, 3) : 'Stamp'));
+    return h('li', {}, b, h('div', {}, h('strong', {}, c.habit.t), h('p', {}, [streakText(s, c.habit.n) || 'Start today', c.habit.n < 7 && s.n && `${Math.min(s.week, c.habit.n)} of ${c.habit.n} this week`, mate && (logs[c.id]?.[mate]?.[now] ? `${nameOf(mate)} did it` : `${nameOf(mate)} not yet`)].filter(Boolean).join(', ')),
+      h('.dots', { 'aria-hidden': 'true' }, Array.from({ length: 7 }, (_, i) => { const k = shift(now, i - 6), on = doers(c).filter(w => logs[c.id]?.[w]?.[k]); return h('i' + on.map(w => '.' + w).join('')); })),
+      h('button.link', { type: 'button', id: 'q-' + c.id, onclick: () => viewCard(c.id) }, `For: ${c.title}`)));
+  }))));
+  if (act) document.getElementById(act)?.focus({ preventScroll: true });
+}
+function onLogs(l) { logs = l; if (!shell || !S) return; for (const e of document.querySelectorAll('.streak')) { const c = S.cards.find(x => x.id === e.dataset.id); if (c?.habit) e.textContent = streakLine(c); } drawRounds(); onChange?.(); }
+// Five weeks on the back of the stamp. The last seven days can be corrected.
+function habitDays(c) {
+  const now = dayKey(), start = shift(sunday(now), -28), names = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], mine = c.pins?.[me] && !c.done;
+  return h('.month', {}, names.map(n => h('span.wd', { 'aria-hidden': 'true' }, n)), Array.from({ length: 35 }, (_, i) => {
+    const k = shift(start, i), on = doers(c).filter(w => logs[c.id]?.[w]?.[k]), n = String(+k.slice(8)), cls = on.map(w => '.' + w).join('') + (k === now ? '.now' : '');
+    return mine && k <= now && k > shift(now, -7) ? h('button' + cls, { type: 'button', id: 'd-' + k, 'aria-pressed': String(on.includes(me)), 'aria-label': `${nice(k)}, ${on.length ? 'done by ' + on.map(nameOf).join(' and ') : 'not done'}`, onclick: e => mark(c, k, e.currentTarget) }, n) : h('span' + cls + (k > now ? '.later' : ''), {}, n);
+  }));
+}
+
+/* ---------- look back at a year ---------- */
+const logDays = y => { let n = 0; for (const l of Object.values(logs)) for (const w of ['red', 'blue']) for (const [k, on] of Object.entries(l[w] || {})) if (on && k.startsWith(y)) n++; return n; };
+function yearBar() {
+  const ys = new Set(S.cards.filter(c => c.done).map(c => c.done.slice(0, 4))); ys.add(String(new Date().getFullYear()));
+  return h('.yearbar', {}, h('span', {}, 'Look back at'), [...ys].sort().reverse().slice(0, 6).map(y => h('button.btn.quiet', { type: 'button', onclick: () => yearBook(y) }, y)));
+}
+async function yearBook(y) {
+  let days = {}; try { days = await Promise.race([store.allDays(), wait(4000).then(() => ({}))]); } catch {}
+  const done = S.cards.filter(c => c.done?.startsWith(y)).sort((a, b) => a.done.localeCompare(b.done)), posted = S.cards.filter(c => c.made > 1 && new Date(c.made).getFullYear() === +y).length;
+  const asked = Object.entries(days).filter(([k, d]) => k.startsWith(y) && d.red && d.blue).length, kept = logDays(y), wait4 = S.cards.filter(c => !c.done).sort(bySoon).slice(0, 4);
+  const n = (v, one, many) => v ? h('li', {}, h('b', {}, String(v)), ' ', v === 1 ? one : many) : null;
+  const sums = [n(done.length, 'dream came true', 'dreams came true'), n(kept, 'habit day stamped', 'habit days stamped'), n(posted, 'new dream posted', 'new dreams posted'), n(asked, 'question answered together', 'questions answered together')].filter(Boolean);
+  const pages = [() => h('.cover', {}, h('.big', {}, y), h('p.hand', {}, `The year of ${nameOf('red')} and ${nameOf('blue')}`)),
+    ...done.map(c => () => h('.memory', {}, h('.holder.slot.M', {}, h('.stamp', { '--tilt': '-2deg' }, h('div', {}, face(albumFace(c))), h('.cancel', inkVars(c.ink), dated(day(c.done), 214)))), h('div', {}, h('h2', {}, c.title), h('p', {}, nice(c.done)), c.doneWords && h('p.hand', {}, c.doneWords), c.why && h('p', {}, `You wanted it because: ${c.why}`)))),
+    () => h('.sums', {}, sums.length ? h('ul', {}, sums) : h('p.hand', {}, 'This year is still being written. Stamp something today.')),
+    ...(wait4.length ? [() => h('.sums', {}, h('h2', {}, 'Still on the way'), h('ul.way', {}, wait4.map(c => h('li', {}, c.title, h('span', {}, c.when === 'Someday' ? 'someday' : longDate(c.when))))))] : [])];
+  let at = 0; const page = h('.page', { tabindex: -1, 'aria-live': 'polite' }), dots = h('.steps-bar', { 'aria-hidden': 'true' }, pages.map(() => h('i')));
+  const back = h('button.btn.quiet', { type: 'button', onclick: () => go(-1) }, 'Back'), next = h('button.btn', { type: 'button', onclick: () => go(1) }, 'Next');
+  function go(d) {
+    if (at + d >= pages.length) return dialog.close(); at = Math.max(0, at + d); page.replaceChildren(pages[at]()); [...dots.children].forEach((x, i) => x.className = i <= at ? 'on' : ''); back.disabled = !at; next.textContent = at === pages.length - 1 ? 'Close' : 'Next';
+    if (d && !calm()) page.animate([{ transform: `translateX(${d * 60}px) rotate(${d * 1.5}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+  }
+  show(`Look back at ${y}`, 'book', h('.bookin', { onkeydown: e => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); } }, h('.head', {}, dots, closeX()), page, h('.row', {}, back, next)));
+  go(0); next.focus();
 }
 // One question a day. Answers stay sealed until both have written.
 const question = key => { const n = Math.floor(new Date(key + 'T12:00').getTime() / 864e5); return QUESTIONS[n % QUESTIONS.length]; };
@@ -411,7 +480,7 @@ dialog.addEventListener('close', () => { if (!dialog.open) { onChange = null; di
 
 function viewCard(id) {
   let c = S.cards.find(x => x.id === id); if (!c) return;
-  const steps = h('ul.steps', {}), stepsHead = h('h3', {}), money = h('.money', {}), notes = h('ul.notes', {}), lines = h('ul.lines', {}), holder = h('.holder.slot.M', {});
+  const steps = h('ul.steps', {}), stepsHead = h('h3', {}), money = h('.money', {}), notes = h('ul.notes', {}), habit = h('.habit', {}), lines = h('ul.lines', {}), holder = h('.holder.slot.M', {});
   const field = (idf, label, props = {}) => h('input', { type: 'text', id: idf, 'aria-label': label, placeholder: label, autocomplete: 'off', ...props });
   const stepIn = field('f-step', 'Add a step', { maxlength: 120, enterkeyhint: 'done' }), noteIn = field('f-note', 'Write a line', { maxlength: 240, enterkeyhint: 'send' }), saveIn = field('f-save', 'Add an amount', { inputmode: 'numeric', maxlength: 12 });
   const mini = (input, label, fn) => h('form.reply', { onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (!v) return input.focus(); if (fn(v) !== false) input.value = ''; } }, input, h('button.btn.quiet', { type: 'submit' }, label));
@@ -421,19 +490,25 @@ function viewCard(id) {
     const st = stepsOf(c), did = st.filter(([, s]) => s.d).length;
     stepsHead.textContent = st.length ? `Steps, ${did} of ${st.length} done` : 'Steps';
     const focusStep = steps.contains(document.activeElement) ? document.activeElement.id : null;
-    steps.replaceChildren(...st.map(([k, s]) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', id: 's-' + k, checked: s.d, onchange: e => quiet(change(id, { ['steps.' + k]: { ...s, d: e.target.checked } })) }), h('span', {}, s.t)),
+    steps.replaceChildren(...st.map(([k, s]) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', id: 's-' + k, checked: s.d, onchange: e => { const on = e.target.checked, rest = st.filter(([i]) => i !== k); quiet(change(id, { ['steps.' + k]: { ...s, d: on } })); if (on && !c.done && rest.every(([, x]) => x.d)) { const b = holder.getBoundingClientRect(); burst(b.left + b.width / 2, Math.max(80, b.top + b.height / 2), 24); say('Every step is done. Did it come true?', 'We did it', () => deliver(id)); } } }), h('span', {}, s.t)),
       h('button.x', { type: 'button', id: 'x-' + k, 'aria-label': `Remove step: ${s.t}`, onclick: () => quiet(change(id, { ['steps.' + k]: null })) }, icon('x')))));
     if (focusStep) document.getElementById(focusStep)?.focus();
     const pct = c.cost ? Math.min(100, Math.max(0, (c.saved || 0) / c.cost * 100)) : 0;
     money.replaceChildren(...(c.cost ? [h('h3', {}, 'Money'), h('p', {}, h('b', {}, rs(c.saved)), ` saved of ${rs(c.cost)}`, (c.saved || 0) >= c.cost ? '. You have enough!' : `. ${rs(c.cost - (c.saved || 0))} to go.`),
       h('.meter', { role: 'progressbar', 'aria-label': 'Saved', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(pct) }, h('span', { style: `width:${pct}%` }))] : []));
+    alive.hidden = !growing(c) || did === st.length; alive.textContent = c.photo ? 'The picture gets clearer with each step.' : 'The picture fills with colour as you tick steps.';
+    const hf = habit.contains(document.activeElement) ? document.activeElement.id : null, mineLog = c.pins?.[me] ? me : doers(c)[0];
+    habit.replaceChildren(...(c.habit ? [h('h3', {}, 'Habit'), h('p', {}, h('b', {}, c.habit.t), `. ${everyText(c.habit.n)}. `, streakText(streak(logs[id]?.[mineLog], c.habit.n, dayKey()), c.habit.n)), habitDays(c)] : c.done ? [] : [h('button.link', { type: 'button', onclick: () => editCard(c, { focus: 'f-habit' }) }, 'Add a small habit that gets you there')]));
+    if (hf) document.getElementById(hf)?.focus();
     saveForm.hidden = !c.cost || !!c.done;
     notes.replaceChildren(...(c.notes || []).slice().sort((a, b) => a.at - b.at).map(n => h('li', {}, h(`b.ink-${n.by}`, {}, nameOf(n.by) + ': '), h(`span.ink-${n.by}`, {}, n.text))));
     const e = eta(c.when);
     lines.replaceChildren(...[c.done ? `Delivered ${nice(c.done)}` : c.when === 'Someday' ? 'Someday' : `By ${longDate(c.when)}, ${e}`, `${whoseLabel(whoseIs(c))}, ${c.area}`, c.made > 1 ? `Posted by ${nameOf(c.by)}, ${nice(new Date(c.made).toISOString().slice(0, 10))}` : null].filter(Boolean).map(t => h('li', {}, t)));
-    const sig = JSON.stringify([c.title, c.art, c.ink, c.photo, c.when, c.done, c.pins, c.area, S.people]);
+    const sig = JSON.stringify([c.title, c.art, c.ink, c.photo, c.when, c.done, c.pins, c.area, S.people, growing(c)]);
     if (sig !== last) { last = sig; holder.replaceChildren(h('.stamp', { '--tilt': '1.5deg' }, h('div', {}, face(c, null, true)), c.done ? h('.cancel', inkVars(c.ink), dated(day(c.done), 214)) : h('.mark', { style: 'pointer-events:none' }, heart(c.pins)))); }
+    else if (growing(c)) holder.querySelector('.pic')?.style.setProperty('--p', progress(c));
   }
+  const alive = h('p.hint', {});
   const saveForm = mini(saveIn, 'Add', v => { const n = Number(v.replace(/[,\s]|rs\.?/gi, '')); if (!Number.isFinite(n) || !n) { say('Type a number, like 5000. Use -5000 to take money out.'); return false; } quiet(store.addSaved(id, n)); adopt(id); });
   let dayPhoto = null;
   if (c.donePhoto) { const img = h('img', { alt: `Photo from the day: ${c.title}`, width: 1000, height: Math.round(1000 / (c.doneRatio || 1)) }); store.photo(c.donePhoto).then(p => p && (img.src = p.data)).catch(() => say('The photo did not load. Check your internet.')); dayPhoto = c.done && h('figure', {}, img, c.doneWords && h('figcaption.hand', {}, c.doneWords)); }
@@ -443,8 +518,9 @@ function viewCard(id) {
   show(c.title, 'wide', h('.card', {},
     h('.side', {}, h('.head', { style: 'margin:0 0 4px;justify-content:flex-end' }, closeX()), holder, lines,
       (link || cal) && h('.links', {}, link && h('a', { href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Open the link'), cal && h('a', { href: cal, target: '_blank', rel: 'noopener noreferrer' }, 'Add to Google Calendar'))),
-    h('.msg', {}, h('h2', {}, c.title), dayPhoto, c.words && h('p.hand', {}, c.words),
-      h('section', {}, stepsHead, steps, !c.done && mini(stepIn, 'Add', v => { quiet(change(id, { ['steps.' + crypto.randomUUID().slice(0, 8)]: { t: v, d: false, at: Date.now() } })); })),
+    h('.msg', {}, h('h2', {}, c.title), dayPhoto, c.why && h('.why', {}, h('h3', {}, 'Why'), h('p.hand', {}, c.why)), c.words && h('p.hand', {}, c.words),
+      h('section', {}, stepsHead, alive, steps, !c.done && mini(stepIn, 'Add', v => { quiet(change(id, { ['steps.' + crypto.randomUUID().slice(0, 8)]: { t: v, d: false, at: Date.now() } })); })),
+      h('section', {}, habit),
       h('section', {}, money, saveForm),
       h('section', {}, h('h3', {}, 'Notes to each other'), notes, mini(noteIn, 'Send', v => { quiet(store.note(id, { by: me, text: v, at: Date.now() })); adopt(id); }))),
     h('.foot', {}, c.done ? h('button.btn', { type: 'button', onclick: () => deliver(id) }, 'Change photo') : h('button.btn', { type: 'button', onclick: () => deliver(id) }, 'We did it'),
@@ -527,6 +603,9 @@ function editCard(c, pre = {}) {
   const select = (id, opts, val) => { const s = h('select', { id }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; return s; };
   const title = text('f-title', c?.title || pre.title, { maxlength: 90, placeholder: 'See the northern lights' });
   const words = h('textarea', { id: 'f-words', maxlength: 1200 }); words.value = c?.words || '';
+  const why = text('f-why', c?.why, { maxlength: 200, placeholder: 'Because we always talk about it' });
+  const habit = text('f-habit', c?.habit?.t, { maxlength: 60, placeholder: 'Walk for 20 minutes' }), often = select('f-often', [7, 6, 5, 4, 3, 2, 1].map(n => [String(n), everyText(n)]), String(c?.habit?.n || 7));
+  const reveal = h('input', { type: 'checkbox', id: 'f-reveal', checked: c?.reveal !== false });
   const area = select('f-area', [...allAreas().map(a => [a, a]), [OTHER, 'Other (type your own)']], startArea);
   const areaNew = text('f-area-new', '', { maxlength: 28, 'aria-label': 'Name this part of life', placeholder: 'Name it, like Family' }); areaNew.hidden = true;
   const y0 = Math.min(now.getFullYear(), d0?.y || 9999);
@@ -540,7 +619,7 @@ function editCard(c, pre = {}) {
   const arts = radios('art', Object.fromEntries(Object.entries(ART).map(([k, a]) => [k, a.name])), c?.art || pre.art || AREA_ART[startArea] || 'marigold', '.art', v => h('img', { src: artSrc(v, ink0), alt: '' }));
   const stage = h('.slot.M', {}), save = h('button.btn', { type: 'submit' }, c ? 'Save changes' : 'Post it');
   const values = () => { const v = new FormData(form), w = v.get('whose'); let a = area.value === OTHER ? areaNew.value.trim().replace(/\s+/g, ' ') : area.value; a = allAreas().find(x => x.toLowerCase() === a.toLowerCase()) || a;
-    return { title: title.value.trim(), words: words.value.trim(), area: a, when: year.value ? `${year.value}-${month.value}` : 'Someday', ink: v.get('ink'), art: v.get('art'), size: v.get('size'), pins: { red: w !== 'blue', blue: w !== 'red' } }; };
+    return { title: title.value.trim(), words: words.value.trim(), why: why.value.trim(), habit: habit.value.trim() ? { t: habit.value.trim(), n: +often.value } : null, reveal: reveal.checked, area: a, when: year.value ? `${year.value}-${month.value}` : 'Someday', ink: v.get('ink'), art: v.get('art'), size: v.get('size'), pins: { red: w !== 'blue', blue: w !== 'red' } }; };
   function proof() { // the live stamp beside the form
     const v = values(), src = photoSrc;
     stage.replaceChildren(h('.stamp', { '--tilt': '-2deg' }, h('div', {}, face({ ...v, steps: {}, area: v.area || 'Other', title: v.title || 'Your dream here', photo: null, ratio: photo ? photo.w / photo.h : c?.ratio }, src)), h('.mark', { style: 'pointer-events:none' }, heart(v.pins))));
@@ -587,17 +666,19 @@ function editCard(c, pre = {}) {
       h('.head', {}, h('h2', {}, c ? 'Change this stamp' : 'Make a stamp'), closeX()),
       h('.field', {}, h('label', { for: 'f-title' }, 'What is the dream?'), title, !c && h('button.link', { type: 'button', onclick: () => { const i = nextIdea(); title.value = i.title; area.value = i.area; areaNew.hidden = true; form.querySelector(`[name=art][value=${i.art}]`).checked = true; form.querySelector(`[name=ink][value=${i.ink}]`).checked = true; artPicked = true; dialog.dirty = true; proof(); } }, 'Give me an idea')),
       h('fieldset.field', {}, h('legend', {}, 'Whose dream is it?'), radios('whose', { both: 'Both of us', [me]: 'Mine', [other()]: poss(nameOf(other())) }, whose0)),
+      h('.field', {}, h('label', { for: 'f-why' }, 'Why do you want it? (optional)'), why),
       h('.field', {}, h('label', { for: 'f-area' }, 'Part of life'), area, areaNew),
       h('.two.when', {}, h('.field', {}, h('label', { for: 'f-year' }, 'Deliver by, year'), year), monthField, whenHint),
+      h('.two', {}, h('.field', {}, h('label', { for: 'f-habit' }, 'A habit that gets you there (optional)'), habit), h('.field', {}, h('label', { for: 'f-often' }, 'How often'), often)),
       h('fieldset.field', {}, h('legend', {}, 'Picture'), arts, h('.photo-pick', {}, h('.btn.quiet', {}, icon('camera'), 'Use a photo', file), off)),
       h('fieldset.field', {}, h('legend', {}, 'Ink'), radios('ink', Object.fromEntries(Object.entries(INKS).map(([k, i]) => [k, i.name])), ink0, '.inks', () => '')),
       h('.field', {}, h('label', { for: 'f-words' }, 'A few words on the back (optional)'), words),
-      h('details.extra', { open: !!(c?.cost || c?.link) }, h('summary', {}, 'Cost, link and size'),
+      h('details.extra', { open: !!(c?.cost || c?.link) }, h('summary', {}, 'Cost, link, size and picture effect'),
         h('.two', {}, h('.field', {}, h('label', { for: 'f-cost' }, 'What will it cost? (Rs)'), cost), h('.field', {}, h('label', { for: 'f-link' }, 'Link'), link)),
-        h('fieldset.field', {}, h('legend', {}, 'Size on the computer board'), radios('size', SIZES, c?.size || 'M'))),
+        h('fieldset.field', {}, h('legend', {}, 'Size on the computer board'), radios('size', SIZES, c?.size || 'M')), h('.field', {}, h('label.check', {}, reveal, 'The picture comes alive as steps are ticked'))),
       err, h('.row.stick', {}, save, h('button.btn.quiet', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))));
   const extra = form.querySelector('.extra');
-  proof(); show(c ? 'Change this stamp' : 'Make a stamp', 'wide', form); if (innerWidth > 700) title.focus(); else dialog.querySelector('.x').focus();
+  proof(); show(c ? 'Change this stamp' : 'Make a stamp', 'wide', form); if (pre.focus) { const e = document.getElementById(pre.focus); e.scrollIntoView({ block: 'center' }); e.focus(); } else if (innerWidth > 700) title.focus(); else dialog.querySelector('.x').focus();
   if (c?.photo) { off.hidden = false; arts.hidden = true; store.photo(c.photo).then(p => { if (p && !photo && !removed) { photoSrc = p.data; proof(); } }).catch(() => {}); }
 }
 
@@ -609,7 +690,7 @@ function settings() {
   const list = () => own.replaceChildren(...S.areas.map(a => h('li', {}, h('span', {}, a), used(a) ? h('span.hint', {}, 'in use') : h('button.link', { type: 'button', 'aria-label': `Remove ${a}`, onclick: () => quiet(store.removeArea(a)) }, 'Remove'))));
   const still = h('input', { type: 'checkbox', id: 's-still', checked: !document.documentElement.classList.contains('still'), onchange: e => { document.documentElement.classList.toggle('still', !e.target.checked); local('still', e.target.checked ? '0' : '1'); } });
   const bin = h('ul.own', {}), binBox = h('.field', {}, h('b', {}, 'Bin'), bin);
-  const drawBin = () => { binBox.hidden = !S.bin.length; bin.replaceChildren(...S.bin.slice().sort((a, b) => b.gone - a.gone).map(c => h('li', {}, h('span', {}, c.title), h('span.pair', {}, h('button.link', { type: 'button', 'aria-label': `Put back ${c.title}`, onclick: () => quiet(store.patch(c.id, { gone: null })) }, 'Put back'), h('button.link', { type: 'button', 'aria-label': `Delete ${c.title} for ever`, onclick: e => { if (e.target.textContent !== 'Sure?') { e.target.textContent = 'Sure?'; return; } quiet(store.remove(c.id)); for (const p of [c.photo, c.donePhoto]) if (p) store.removePhoto(p).catch(() => {}); } }, 'Delete'))))); }; drawBin();
+  const drawBin = () => { binBox.hidden = !S.bin.length; bin.replaceChildren(...S.bin.slice().sort((a, b) => b.gone - a.gone).map(c => h('li', {}, h('span', {}, c.title), h('span.pair', {}, h('button.link', { type: 'button', 'aria-label': `Put back ${c.title}`, onclick: () => quiet(store.patch(c.id, { gone: null })) }, 'Put back'), h('button.link', { type: 'button', 'aria-label': `Delete ${c.title} for ever`, onclick: e => { if (e.target.textContent !== 'Sure?') { e.target.textContent = 'Sure?'; return; } quiet(store.remove(c.id)); store.removeLogs(c.id).catch(() => {}); for (const p of [c.photo, c.donePhoto]) if (p) store.removePhoto(p).catch(() => {}); } }, 'Delete'))))); }; drawBin();
   const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Restore a backup', onchange: () => restore(file.files[0]) });
   list();
   show('Settings', 'small', h('form.sheet', { onsubmit: e => {
@@ -630,7 +711,7 @@ async function backup() {
   say('Packing your backup…');
   try {
     const photos = {}; for (const c of [...S.cards, ...S.bin]) for (const p of [c.photo, c.donePhoto]) if (p) photos[p] = await store.photo(p);
-    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ app: 'our-post', version: 1, title: S.title, areas: S.areas, cards: [...S.cards, ...S.bin], photos })], { type: 'application/json' })), download: `our-board-${today()}.json` });
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify({ app: 'our-post', version: 1, title: S.title, areas: S.areas, cards: [...S.cards, ...S.bin], photos, logs })], { type: 'application/json' })), download: `our-board-${today()}.json` });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('Backup downloaded.');
   } catch (e) { console.error(e); say('A photo did not load, so the backup stopped. Check your internet and try again.'); }
 }
@@ -641,7 +722,7 @@ async function restore(f) {
     if (b.app !== 'our-post' || !Array.isArray(b.cards)) throw new Error('wrong file');
     const have = new Set([...S.cards, ...S.bin].map(c => c.id)), add = b.cards.filter(c => ok(c.id) && !have.has(c.id) && c.title); // never writes over what is there
     say('Restoring…');
-    for (const c of add) { for (const p of [c.photo, c.donePhoto]) if (p && ok(p) && /^data:image\//.test(b.photos?.[p]?.data)) await attempt(store.addPhoto(b.photos[p], p)); await attempt(store.put(c)); }
+    for (const c of add) { for (const p of [c.photo, c.donePhoto]) if (p && ok(p) && /^data:image\//.test(b.photos?.[p]?.data)) await attempt(store.addPhoto(b.photos[p], p)); await attempt(store.put(c)); const l = b.logs?.[c.id]; if (l && !logs[c.id]) await attempt(store.putLogs(c.id, l)); }
     for (const a of b.areas || []) await attempt(store.addArea(String(a).slice(0, 28)));
     dialog.close(); say(add.length ? `${add.length} ${add.length === 1 ? 'dream' : 'dreams'} brought back.` : 'Everything in that file is already here.');
   } catch (e) { console.error(e); say('That file did not work. Choose a backup made by this board.'); }
@@ -664,7 +745,7 @@ function start(user) {
     if (!store.sample && !s.seeded && !seeding) { seeding = true; store.seed(starters()).catch(e => { console.warn('starters', e); seeding = false; }); }
     await (opening ||= breakSeal()); if (!ok) return; draw(); newDay();
     if (!greeted) {
-      greeted = true; store.listenLive(onLive); tick(); checkVersion(); const n = S.cards.filter(isNew).length;
+      greeted = true; store.listenLive(onLive); store.listenLogs(onLogs); tick(); checkVersion(); const n = S.cards.filter(isNew).length;
       if (n) say(`${nameOf(other())} left something new on ${n} ${n === 1 ? 'stamp' : 'stamps'}.`);
       try { if (!store.sample) localStorage.setItem(seenKey, Date.now()); } catch {}
     }
